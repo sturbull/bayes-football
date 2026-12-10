@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Raw downloads and the DuckDB warehouse are rebuilt on every run
+data/
+
+# Hand-checked data samples; never committed
+sample_checked/
+
+# Secrets (API keys)
+.env

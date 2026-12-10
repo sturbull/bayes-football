@@ -1,0 +1,46 @@
+[project]
+name = "bayes-football"
+version = "0.1.0"
+description = "Bayesian forecasts of the final EFL Championship table, updated after every matchday."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Steven Turnbull" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+bayes-football = "bayes_football.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.11.25,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "rust-just>=1.59.0",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# E/W: pycodestyle, F: pyflakes, I: import order, B: likely bugs,
+# UP: modern syntax, SIM: simplifications, RUF: ruff-specific rules
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]
