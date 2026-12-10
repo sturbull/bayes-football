@@ -1,0 +1,26 @@
+# bayes-football
+
+A public portfolio project that forecasts the final EFL Championship table with Bayesian models and publishes the forecasts on a static website. The README holds the phase roadmap and status.
+
+## Working with Steven
+
+- Each phase opens with a check-in and closes with a walkthrough. The check-in explains the concepts involved and asks the open questions, with the recommended option listed first. Don't start the next phase without his go-ahead.
+- Don't make design or modelling choices on his behalf. Ask.
+- Build each phase on its own branch (e.g. `phase-1-data-pipeline`) and merge it through a pull request. Commit and push only when he asks.
+
+## Data policy
+
+This section overrides the global data-inspection rules for this project only.
+
+- All data here is public football data: match results, statistics, odds and club metadata. Steven has confirmed it is safe, so reading raw values, printing rows and computing summary statistics are allowed.
+- Organisation rules still apply. From the player-data phase onwards, don't print player-level records in chat; keep them in code and on the site.
+- API keys live in `.env` locally and in GitHub secrets for CI. Never read or echo them.
+- Don't commit raw provider data. Only model outputs under `outputs/` are committed.
+
+## Conventions
+
+- Python 3.13, managed by uv. Add packages with `uv add`; never edit `uv.lock` by hand.
+- Run tasks through the justfile. `uv run just check` runs everything CI runs.
+- polars for dataframes. Type hints on every function; mypy runs in strict mode.
+- NZ spelling in site text, docs and dbt descriptions.
+- Every dbt source, seed, model, column and macro needs a description (enforced from Phase 1).
