@@ -1,0 +1,33 @@
+version: 2
+
+sources:
+  - name: football_data_org
+    description: '{{ doc("source_football_data_org") }}'
+    schema: raw
+    tables:
+      - name: fdorg_matches
+        description: One row per Championship fixture in the current season from the `/competitions/ELC/matches` endpoint, with the match record kept whole as JSON.
+        columns:
+          - name: record
+            description: '{{ doc("json_record") }}'
+          - name: _season
+            description: '{{ doc("_season_raw") }}'
+          - name: _source_file
+            description: '{{ doc("_source_file") }}'
+          - name: _loaded_at
+            description: '{{ doc("_loaded_at") }}'
+
+      - name: fdorg_standings
+        description: >
+          One row per standings group from the `/competitions/ELC/standings` endpoint. The
+          response has three groups (`TOTAL`, `HOME` and `AWAY`), each holding a full table as a
+          JSON array.
+        columns:
+          - name: record
+            description: '{{ doc("json_record") }}'
+          - name: _season
+            description: '{{ doc("_season_raw") }}'
+          - name: _source_file
+            description: '{{ doc("_source_file") }}'
+          - name: _loaded_at
+            description: '{{ doc("_loaded_at") }}'

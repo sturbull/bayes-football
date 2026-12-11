@@ -1,0 +1,82 @@
+version: 2
+
+sources:
+  - name: football_data_co_uk
+    description: '{{ doc("source_football_data_co_uk") }}'
+    schema: raw
+    tables:
+      - name: fdco_matches
+        description: >
+          One row per played Championship match, every column as text, exactly as in the
+          season CSVs from 2021-22 onwards. Columns are named with the site's codes; only the
+          ones the project uses are listed here. The table has around 180 columns in total,
+          mostly odds from individual bookmakers.
+        columns:
+          - name: Date
+            description: Match date as `dd/mm/yyyy`.
+          - name: Time
+            description: Kick-off time (UK local time) as `HH:MM`.
+          - name: HomeTeam
+            description: Home club's name in this source, for example `West Ham`.
+          - name: AwayTeam
+            description: Away club's name in this source.
+          - name: FTHG
+            description: Full-time home goals.
+          - name: FTAG
+            description: Full-time away goals.
+          - name: FTR
+            description: Full-time result (`H`, `D` or `A`).
+          - name: HTHG
+            description: Half-time home goals.
+          - name: HTAG
+            description: Half-time away goals.
+          - name: HTR
+            description: Half-time result (`H`, `D` or `A`).
+          - name: Referee
+            description: Referee's initial and surname.
+          - name: HxG
+            description: Home expected goals. Present from 2026-27.
+          - name: AxG
+            description: Away expected goals. Present from 2026-27.
+          - name: HS
+            description: Home shots.
+          - name: AS
+            description: Away shots.
+          - name: HST
+            description: Home shots on target.
+          - name: AST
+            description: Away shots on target.
+          - name: HF
+            description: Fouls committed by the home club.
+          - name: AF
+            description: Fouls committed by the away club.
+          - name: HC
+            description: Home corners.
+          - name: AC
+            description: Away corners.
+          - name: HY
+            description: Home yellow cards.
+          - name: AY
+            description: Away yellow cards.
+          - name: HR
+            description: Home red cards.
+          - name: AR
+            description: Away red cards.
+          - name: AvgH
+            description: Market-average decimal odds for a home win, collected a day or two before the match.
+          - name: AvgD
+            description: Market-average decimal odds for a draw, collected a day or two before the match.
+          - name: AvgA
+            description: Market-average decimal odds for an away win, collected a day or two before the match.
+          - name: AvgCH
+            description: Market-average closing decimal odds for a home win (just before kick-off).
+          - name: AvgCD
+            description: Market-average closing decimal odds for a draw.
+          - name: AvgCA
+            description: Market-average closing decimal odds for an away win.
+          - name: _season
+            description: '{{ doc("_season_raw") }}'
+          - name: _source_file
+            description: '{{ doc("_source_file") }}'
+          - name: _loaded_at
+            description: '{{ doc("_loaded_at") }}'

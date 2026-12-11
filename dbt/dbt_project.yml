@@ -1,0 +1,32 @@
+name: bayes_football
+version: "0.1.0"
+config-version: 2
+profile: bayes_football
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+docs-paths: ["docs"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages", "logs"]
+
+flags:
+  # Don't send anonymous usage statistics to dbt Labs.
+  send_anonymous_usage_stats: false
+
+models:
+  bayes_football:
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  bayes_football:
+    +schema: seeds

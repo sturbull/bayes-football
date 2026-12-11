@@ -1,5 +1,6 @@
 # Runs on each commit once `just setup` has installed the hook, and in CI through `just check`.
-# ruff and mypy run from the project environment, so their versions come from uv.lock.
+# Local hooks run from the project environment, so their versions come from uv.lock. Python
+# tools run as `python -m <tool>` because some Windows security settings block their launchers.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -22,7 +23,18 @@ repos:
         types_or: [python, pyi]
       - id: mypy
         name: mypy
-        entry: uv run mypy
+        entry: uv run python -m mypy
         language: system
         types_or: [python, pyi]
+        pass_filenames: false
+      - id: sqlfluff-lint
+        name: sqlfluff lint
+        entry: uv run python -m sqlfluff lint
+        language: system
+        files: ^dbt/(models|tests)/.*\.sql$
+      - id: dbt-docs-check
+        name: dbt descriptions
+        entry: uv run python -m bayes_football docs-check
+        language: system
+        files: ^dbt/
         pass_filenames: false

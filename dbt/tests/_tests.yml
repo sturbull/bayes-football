@@ -1,0 +1,15 @@
+version: 2
+
+data_tests:
+  - name: assert_sources_agree_on_results
+    description: >
+      Wherever football-data.co.uk and football-data.org both have a result, the scores must
+      match, and every football-data.co.uk result in a season football-data.org covers must
+      appear in its fixture list. Catches clubs mapped to the wrong team_id and scores one
+      source has corrected. This replaced a comparison with football-data.org's league table,
+      which lags its own match feed and doesn't apply points deductions.
+
+  - name: assert_finished_matches_have_results
+    description: >
+      Warning only: lists matches football-data.org says have finished but football-data.co.uk
+      has no result for yet. Those matches are treated as still to play until the next run.

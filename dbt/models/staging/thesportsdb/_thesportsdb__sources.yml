@@ -1,0 +1,18 @@
+version: 2
+
+sources:
+  - name: thesportsdb
+    description: '{{ doc("source_thesportsdb") }}'
+    schema: raw
+    tables:
+      - name: tsdb_teams
+        description: One row per club fetched from TheSportsDB's `lookupteam` endpoint, with the club's record kept whole as JSON.
+        columns:
+          - name: record
+            description: '{{ doc("json_record") }}'
+          - name: _season
+            description: Always null for this table; TheSportsDB files aren't tied to a season.
+          - name: _source_file
+            description: '{{ doc("_source_file") }}'
+          - name: _loaded_at
+            description: '{{ doc("_loaded_at") }}'

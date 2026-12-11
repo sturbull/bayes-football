@@ -1,0 +1,46 @@
+"""Project paths and the seasons the pipeline covers."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+# uv installs the project in editable mode, so this file stays in src/bayes_football/.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = REPO_ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
+WAREHOUSE_PATH = DATA_DIR / "warehouse.duckdb"
+DBT_DIR = REPO_ROOT / "dbt"
+TEAM_MAP_SEED = DBT_DIR / "seeds" / "team_map.csv"
+
+
+@dataclass(frozen=True, order=True)
+class Season:
+    """A football season, identified by the calendar year it starts in."""
+
+    start_year: int
+
+    @property
+    def label(self) -> str:
+        """Label used throughout the project, e.g. '2026-27'."""
+        return f"{self.start_year}-{(self.start_year + 1) % 100:02d}"
+
+    @property
+    def fdco_code(self) -> str:
+        """Code football-data.co.uk uses in its URLs, e.g. '2627'."""
+        return f"{self.start_year % 100:02d}{(self.start_year + 1) % 100:02d}"
+
+    @classmethod
+    def from_label(cls, label: str) -> "Season":
+        """Parse a label such as '2026-27'."""
+        start, _, end = label.partition("-")
+        if not (start.isdigit() and len(start) == 4 and end.isdigit() and len(end) == 2):
+            raise ValueError(f"Season label must look like '2026-27', got {label!r}")
+        season = cls(int(start))
+        if season.label != label:
+            raise ValueError(f"Season label {label!r} does not span consecutive years")
+        return season
+
+
+CURRENT_SEASON = Season(2026)
+# Completed seasons used for backtesting, oldest first.
+HISTORY_SEASONS = tuple(Season(year) for year in range(2021, 2026))
+ALL_SEASONS = (*HISTORY_SEASONS, CURRENT_SEASON)

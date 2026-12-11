@@ -1,0 +1,26 @@
+select
+    match_id,
+    season,
+    match_date,
+    matchday,
+    home_team_id,
+    away_team_id,
+    home_goals,
+    away_goals,
+    result,
+    half_time_home_goals,
+    half_time_away_goals,
+    home_xg,
+    away_xg,
+    home_shots,
+    away_shots,
+    home_shots_on_target,
+    away_shots_on_target,
+    home_corners,
+    away_corners,
+    home_yellow_cards,
+    away_yellow_cards,
+    home_red_cards,
+    away_red_cards
+from {{ ref('int_matches_unified') }}
+where is_played

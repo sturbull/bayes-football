@@ -1,0 +1,110 @@
+version: 2
+
+models:
+  - name: stg_fdorg__matches
+    description: >
+      One row per Championship fixture in the current season from football-data.org, played or
+      not, with kick-off time, matchday and status. Clubs are identified by football-data.org's
+      numeric IDs; `int_matches_unified` maps them to `team_id`. Provides the dates and status
+      of the fixtures still to be played. Data provided by football-data.org.
+    columns:
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: fdorg_match_id
+        description: football-data.org's ID for the match.
+        data_tests:
+          - unique
+          - not_null
+      - name: home_fdorg_team_id
+        description: football-data.org's ID for the home club.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('team_map')
+                field: fdorg_team_id
+      - name: away_fdorg_team_id
+        description: football-data.org's ID for the away club.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('team_map')
+                field: fdorg_team_id
+      - name: home_fdorg_team_name
+        description: The home club's name in football-data.org, for example `West Ham United FC`.
+      - name: away_fdorg_team_name
+        description: The away club's name in football-data.org.
+      - name: kickoff_utc
+        description: '{{ doc("kickoff_utc") }}'
+        data_tests:
+          - not_null
+      - name: matchday
+        description: The round of fixtures the match belongs to (1 to 46). Postponed matches keep their original matchday.
+      - name: status
+        description: >
+          Match status, lower-cased: `scheduled` (date set, time not confirmed), `timed` (date
+          and time confirmed), `in_play`, `paused` (half-time), `finished`, `postponed`,
+          `suspended`, `cancelled` or `awarded`.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['scheduled', 'timed', 'in_play', 'paused', 'finished', 'postponed', 'suspended', 'cancelled', 'awarded']
+      - name: home_goals
+        description: Full-time home goals. Null until the match is played.
+      - name: away_goals
+        description: Full-time away goals. Null until the match is played.
+      - name: last_updated_utc
+        description: When football-data.org last changed this match record (UTC).
+      - name: _source_file
+        description: '{{ doc("_source_file") }}'
+      - name: _loaded_at
+        description: '{{ doc("_loaded_at") }}'
+
+  - name: stg_fdorg__standings
+    description: >
+      football-data.org's Championship table for the current season, one row per club. It
+      can lag football-data.org's own match feed by several weeks, and its points don't
+      include deductions, so nothing downstream relies on it; `fct_standings` is calculated
+      from results instead. Data provided by football-data.org.
+    columns:
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: fdorg_team_id
+        description: football-data.org's ID for the club.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('team_map')
+                field: fdorg_team_id
+      - name: fdorg_team_name
+        description: The club's name in football-data.org.
+      - name: league_position
+        description: The club's position in football-data.org's table.
+      - name: played
+        description: Matches played.
+      - name: won
+        description: Matches won.
+      - name: drawn
+        description: Matches drawn.
+      - name: lost
+        description: Matches lost.
+      - name: goals_for
+        description: Goals scored.
+      - name: goals_against
+        description: Goals conceded.
+      - name: goal_difference
+        description: Goals scored minus goals conceded.
+      - name: points
+        description: Official points total, after any deductions.
+      - name: _source_file
+        description: '{{ doc("_source_file") }}'
+      - name: _loaded_at
+        description: '{{ doc("_loaded_at") }}'
