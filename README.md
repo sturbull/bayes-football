@@ -13,7 +13,7 @@ It's a learning project and a worked example of an open analytics stack: a dbt d
 | Environment | Python 3.13, uv, Docker |
 | Data | football-data.co.uk, football-data.org, TheSportsDB |
 | Warehouse and transform | DuckDB, dbt-core, SQLFluff |
-| Models | Stan via cmdstanpy, cross-checked with Bambi (planned) |
+| Models | Stan via cmdstanpy, cross-checked with PyMC |
 | Site | Quarto and Observable JS, hosted on GitHub Pages (planned) |
 | Automation | just, pre-commit, GitHub Actions |
 
@@ -45,6 +45,7 @@ Checks on the M1 model itself:
 uv run just prior-check # simulate seasons from candidate priors and compare them with real ones
 uv run just recovery    # fit M1 to simulated seasons and check it recovers the known ratings
 uv run just ppc         # replay this season's matches from the fitted M1 and compare with reality
+uv run just crosscheck  # fit M1 in PyMC too and check both give the same posterior (not in CI)
 ```
 
 Forecasts use 10,000 simulated seasons and a fixed random seed, so the same data always gives the same output. Both commands take `--simulations` and `--seed`.

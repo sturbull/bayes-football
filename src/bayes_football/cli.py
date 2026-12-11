@@ -297,6 +297,70 @@ def ppc(seed: Seed = DEFAULT_SEED) -> None:
 
 
 @app.command()
+def crosscheck(seed: Seed = DEFAULT_SEED) -> None:
+    """Fit M1 in Stan and in PyMC and check the posteriors agree (dev only, not run in CI)."""
+    # PyMC is a development dependency, so it's imported only when this command runs.
+    from bayes_football.models import crosscheck as pymc_check
+
+    con = warehouse.connect()
+    state = current_state(
+        CURRENT_SEASON.label,
+        warehouse.played_matches(con),
+        warehouse.remaining_fixtures(con),
+        warehouse.points_deductions(con),
+    )
+    match_data = (
+        len(state.clubs),
+        state.played_home,
+        state.played_away,
+        state.played_home_goals,
+        state.played_away_goals,
+    )
+    comparisons = []
+    for name, priors in m1.PRIOR_OPTIONS.items():
+        _, stan_fit = m1.sample(
+            m1.stan_data(*match_data, priors),
+            chains=m1.CHAINS,
+            warmup=m1.WARMUP,
+            draws_per_chain=m1.DRAWS_PER_CHAIN,
+            seed=seed,
+        )
+        if not m1.diagnose(stan_fit).passed:
+            raise m1.DiagnosticsError(f"Stan fit with {name} failed the diagnostics gate")
+        pymc_posterior = pymc_check.sample(pymc_check.build_model(*match_data, priors), seed)
+        comparison = pymc_check.compare(stan_fit, pymc_posterior)
+        comparisons.append(
+            comparison.with_columns(priors=pl.lit(name), season=pl.lit(state.season))
+        )
+        mean_gap = np.abs(comparison["mean_z"].to_numpy()).max()
+        sd_gap = np.abs(comparison["sd_z"].to_numpy()).max()
+        typer.echo(
+            f"{name:<12} largest gap in means {mean_gap:.2f} SE, in sds {sd_gap:.2f} SE; "
+            f"{comparison['agrees'].sum()} of {comparison.height} parameters agree"
+        )
+    results = pl.concat(comparisons)
+    CHECKS_DIR.mkdir(parents=True, exist_ok=True)
+    results.write_parquet(CHECKS_DIR / "m1_crosscheck.parquet")
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=3):
+        typer.echo(
+            results.filter(pl.col("parameter").is_in(["intercept", "home"])).select(
+                "priors",
+                "parameter",
+                "stan_mean",
+                "pymc_mean",
+                "mean_z",
+                "stan_sd",
+                "pymc_sd",
+                "sd_z",
+            )
+        )
+    if not results["agrees"].all():
+        typer.echo("Stan and PyMC disagree beyond Monte Carlo error", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"Stan and PyMC agree; written to {CHECKS_DIR}")
+
+
+@app.command()
 def recovery(
     simulations: Annotated[int, typer.Option(help="Simulated seasons per set of priors.")] = 50,
     seed: Seed = DEFAULT_SEED,

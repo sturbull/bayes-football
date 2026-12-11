@@ -52,6 +52,10 @@ fit:
 ppc:
     uv run python -m bayes_football ppc
 
+# Fit M1 in Stan and PyMC and check they agree (dev only; not run in CI)
+crosscheck:
+    uv run python -m bayes_football crosscheck
+
 # Simulate seasons from M1's candidate priors and compare them with real seasons
 prior-check:
     uv run python -m bayes_football prior-check
