@@ -1,0 +1,13 @@
+season,team_id,points_deducted,effective_date,reason,source_url
+2021-22,derby-county,12,2021-09-22,Entered administration,https://www.dcfc.co.uk/news/2021/09/efl-statement-derby-county-22nd-september-2021
+2021-22,derby-county,9,2021-11-16,Breach of profitability and sustainability rules (agreed decision),https://www.efl.com/contentassets/065e21d5596b42e7a882322d3a203509/efl-v-dcfc-agreed-decision-approved-for-publication-15-november-2021.pdf
+2021-22,reading,6,2021-11-17,Breach of profitability and sustainability rules,https://www.efl.com/news/2021/november/efl-statement-reading-football-club/
+2022-23,reading,6,2023-04-04,Broke the agreed 2021 business plan (suspended deduction activated),https://www.skysports.com/football/news/11673/12849744/reading-championship-club-plunged-into-relegation-trouble-after-six-point-deduction
+2022-23,wigan-athletic,3,2023-03-20,Unpaid player wages (suspended deduction activated),https://www.efl.com/news/2023/march/efl-statement-wigan-athletic/
+2022-23,wigan-athletic,3,2023-05-19,Late payment of wages in March 2023,https://www.wigantoday.net/sport/football/wigan-athletic-accept-additional-points-deductions-after-efl-issue-more-sanctions-4150362
+2024-25,sheffield-united,2,2024-08-09,Late transfer payments to other clubs in 2022-23,https://www.espn.com/soccer/story/_/id/39920692/sheffield-united-deducted-two-points-next-efl-season
+2025-26,sheffield-wednesday,12,2025-10-24,Entered administration,https://www.espn.com/soccer/story/_/id/47167347/sheffield-wednesday-handed-further-six-point-deduction
+2025-26,sheffield-wednesday,6,2025-12-01,Late payment of wages and tax (agreed sanction),https://www.espn.com/soccer/story/_/id/47167347/sheffield-wednesday-handed-further-six-point-deduction
+2025-26,leicester-city,6,2026-02-05,Breach of Premier League profitability and sustainability rules for 2023-24,https://www.premierleague.com/en/news/4581043/premier-league-statement-leicester-city-05-february-2026
+2025-26,west-bromwich-albion,2,2026-04-24,Breach of profitability and sustainability rules,https://www.espn.com/soccer/story/_/id/48760519/west-brom-appeal-two-point-deduction-efl-financial-rules-breach
+2026-27,southampton,4,2026-08-14,Filming an opponent's training session (applied from the start of the season),https://www.skysports.com/football/news/11095/13544383/southamptons-appeal-against-championship-play-off-final-explusion-dismissed-after-spygate-scandal

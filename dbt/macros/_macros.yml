@@ -1,0 +1,70 @@
+version: 2
+
+macros:
+  - name: generate_schema_name
+    description: >
+      Overrides dbt's default schema naming. By default dbt prefixes a model's custom schema
+      with the target schema (giving names like `main_staging`). This version uses the custom
+      schema name as it is, so the warehouse has plain `staging`, `intermediate`, `marts` and
+      `seeds` schemas. Models without a custom schema go to the target schema.
+    arguments:
+      - name: custom_schema_name
+        type: string
+        description: The `schema` configured for the model or seed (for example `staging`), or none if it has no custom schema.
+      - name: node
+        type: any
+        description: The model or seed being built. dbt passes it in; this macro doesn't use it.
+
+  - name: bookmaker_margin
+    description: >
+      The bookmaker's margin (overround) built into a set of odds for mutually exclusive
+      outcomes: the sum of the implied probabilities `1 / odds`, minus 1. Fair odds would give
+      exactly 0. A margin of 0.05 means the bookmaker's prices add up to 105% probability.
+    arguments:
+      - name: odds_columns
+        type: list[string]
+        description: Columns holding decimal odds for every outcome of one market, for example `['avg_home_odds', 'avg_draw_odds', 'avg_away_odds']`.
+
+  - name: implied_probability
+    description: >
+      The probability of one outcome implied by decimal odds, with the bookmaker's margin
+      removed by proportional scaling: `(1 / odds) / sum(1 / odds for every outcome)`. The
+      probabilities for a market's outcomes then add up to exactly 1. Proportional scaling is
+      the simplest way to remove the margin; it assumes the bookmaker spreads the margin evenly
+      across outcomes.
+    arguments:
+      - name: odds_column
+        type: string
+        description: Column with the decimal odds of the outcome to convert.
+      - name: odds_columns
+        type: list[string]
+        description: Columns with the decimal odds for every outcome of the same market, including `odds_column`.
+
+  - name: test_hex_colour
+    description: >
+      Generic test: fails for every non-null value that isn't a lower-case six-digit hex colour
+      such as `#7c2c3b`. Club colours feed the website's CSS, where a malformed value would
+      silently break a club page's theme.
+    arguments:
+      - name: model
+        type: relation
+        description: The model or seed the test is attached to. dbt passes it in.
+      - name: column_name
+        type: string
+        description: The column holding colours. dbt passes it in from the column the test is listed under.
+
+  - name: test_rows_per_group
+    description: >
+      Generic test: fails for every group whose row count differs from the expected count.
+      For example, every season of the Championship has 24 clubs, so `fct_standings` should
+      have 24 rows per season, and 552 matches (24 x 23 ordered pairs of clubs).
+    arguments:
+      - name: model
+        type: relation
+        description: The model the test is attached to. dbt passes it in.
+      - name: group_by
+        type: string
+        description: Column (or SQL expression) to group rows by, for example `season`.
+      - name: expected
+        type: integer
+        description: The number of rows each group must have.

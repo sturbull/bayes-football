@@ -1,0 +1,143 @@
+version: 2
+
+models:
+  - name: int_matches_unified
+    description: >
+      Every Championship match from 2021-22 onwards, played or still to be played, with both
+      clubs mapped to `team_id`. Results, statistics and odds come from football-data.co.uk.
+      For the current season, football-data.org adds the full fixture list with kick-off times,
+      matchdays and status. The two sources are matched on season, home club and away club.
+      A match counts as played once football-data.co.uk has its result. Every season should
+      have 552 matches: 24 clubs each hosting the other 23.
+    data_tests:
+      - rows_per_group:
+          arguments:
+            group_by: season
+            expected: 552
+    columns:
+      - name: match_id
+        description: '{{ doc("match_id") }}'
+        data_tests:
+          - unique
+          - not_null
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: home_team_id
+        description: '{{ doc("home_team_id") }}'
+        data_tests:
+          - not_null
+      - name: away_team_id
+        description: '{{ doc("away_team_id") }}'
+        data_tests:
+          - not_null
+      - name: is_played
+        description: True when football-data.co.uk has the match's result.
+        data_tests:
+          - not_null
+      - name: fdorg_status
+        description: The match's status in football-data.org (see `stg_fdorg__matches.status`). Null for seasons before the current one.
+      - name: fdorg_match_id
+        description: football-data.org's ID for the match. Null for seasons before the current one.
+      - name: matchday
+        description: The round of fixtures the match belongs to. Null for seasons before the current one.
+      - name: match_date
+        description: Date the match was played or is scheduled for.
+        data_tests:
+          - not_null
+      - name: kickoff_utc
+        description: '{{ doc("kickoff_utc") }} Null for seasons before the current one.'
+      - name: kickoff_time_uk
+        description: Kick-off time in UK local time from football-data.co.uk. Null for matches not yet played.
+      - name: home_goals
+        description: '{{ doc("home_goals") }} Null until played.'
+      - name: away_goals
+        description: '{{ doc("away_goals") }} Null until played.'
+      - name: result
+        description: '{{ doc("result") }} Null until played.'
+      - name: half_time_home_goals
+        description: Goals scored by the home club by half-time.
+      - name: half_time_away_goals
+        description: Goals scored by the away club by half-time.
+      - name: home_xg
+        description: '{{ doc("home_xg") }}'
+      - name: away_xg
+        description: '{{ doc("away_xg") }}'
+      - name: home_shots
+        description: Shots by the home club.
+      - name: away_shots
+        description: Shots by the away club.
+      - name: home_shots_on_target
+        description: Home shots on target.
+      - name: away_shots_on_target
+        description: Away shots on target.
+      - name: home_corners
+        description: Corners won by the home club.
+      - name: away_corners
+        description: Corners won by the away club.
+      - name: home_yellow_cards
+        description: Yellow cards shown to home players.
+      - name: away_yellow_cards
+        description: Yellow cards shown to away players.
+      - name: home_red_cards
+        description: Red cards shown to home players.
+      - name: away_red_cards
+        description: Red cards shown to away players.
+      - name: referee
+        description: Referee's initial and surname.
+      - name: avg_home_odds
+        description: Market-average decimal odds for a home win, a day or two before the match.
+      - name: avg_draw_odds
+        description: Market-average decimal odds for a draw, a day or two before the match.
+      - name: avg_away_odds
+        description: Market-average decimal odds for an away win, a day or two before the match.
+      - name: avg_closing_home_odds
+        description: Market-average closing decimal odds for a home win.
+      - name: avg_closing_draw_odds
+        description: Market-average closing decimal odds for a draw.
+      - name: avg_closing_away_odds
+        description: Market-average closing decimal odds for an away win.
+
+  - name: int_team_matches
+    description: >
+      Played matches in long format: two rows per match, one from each club's point of view,
+      with goals for and against, the outcome and points earned. Makes per-club totals (such
+      as the league table) a simple group-by. Feeds `fct_standings`.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "match_id || '|' || team_id"
+    columns:
+      - name: match_id
+        description: '{{ doc("match_id") }}'
+        data_tests:
+          - not_null
+      - name: season
+        description: '{{ doc("season") }}'
+      - name: match_date
+        description: '{{ doc("match_date") }}'
+      - name: team_id
+        description: '{{ doc("team_id") }} The club this row describes.'
+        data_tests:
+          - not_null
+      - name: opponent_id
+        description: '`team_id` of the other club in the match.'
+      - name: is_home
+        description: True if `team_id` was the home club.
+      - name: goals_for
+        description: Goals scored by `team_id`.
+      - name: goals_against
+        description: Goals conceded by `team_id`.
+      - name: xg_for
+        description: Expected goals for `team_id`. Null before 2026-27.
+      - name: xg_against
+        description: Expected goals for the opponent. Null before 2026-27.
+      - name: outcome
+        description: '`W`, `D` or `L` from the point of view of `team_id`.'
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['W', 'D', 'L']
+      - name: points
+        description: League points earned by `team_id` from the match (3 for a win, 1 for a draw, 0 for a loss).

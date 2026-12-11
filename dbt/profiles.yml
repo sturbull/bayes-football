@@ -1,0 +1,16 @@
+# Connection settings. There are no secrets here: the warehouse is a local DuckDB file.
+bayes_football:
+  target: local
+  outputs:
+    # `python -m bayes_football` sets BAYES_FOOTBALL_WAREHOUSE to the file's absolute path;
+    # the default assumes dbt runs from the repo root.
+    local:
+      type: duckdb
+      path: "{{ env_var('BAYES_FOOTBALL_WAREHOUSE', 'data/warehouse.duckdb') }}"
+      threads: 4
+    # SQLFluff compiles models with dbt to lint them. Compiling needs a connection but no
+    # data, so it uses an empty in-memory database and works before anything is ingested.
+    lint:
+      type: duckdb
+      path: ":memory:"
+      threads: 1

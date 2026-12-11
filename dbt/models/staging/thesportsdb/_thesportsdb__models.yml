@@ -1,0 +1,44 @@
+version: 2
+
+models:
+  - name: stg_tsdb__teams
+    description: >
+      One row per current Championship club from TheSportsDB, with its badge, kit image,
+      stadium and colours. Empty strings in the source become nulls, and colours are
+      lower-case hex codes. Feeds `dim_teams`.
+    columns:
+      - name: tsdb_team_id
+        description: The club's ID in TheSportsDB.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('team_map')
+                field: tsdb_team_id
+      - name: team_name
+        description: The club's name in TheSportsDB.
+        data_tests:
+          - not_null
+      - name: league
+        description: The league TheSportsDB lists the club in. Should be `English League Championship` for every row.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['English League Championship']
+      - name: stadium
+        description: Name of the club's home ground.
+      - name: colour_primary
+        description: The club's main colour as a hex code, for example `#7c2c3b`. Null when TheSportsDB has none.
+      - name: colour_secondary
+        description: The club's second colour as a hex code. Null when TheSportsDB has none.
+      - name: colour_tertiary
+        description: The club's third colour as a hex code. Usually null.
+      - name: badge_url
+        description: URL of the club's crest image (PNG) on TheSportsDB's servers.
+      - name: kit_url
+        description: URL of an image of the club's home kit on TheSportsDB's servers.
+      - name: _source_file
+        description: '{{ doc("_source_file") }}'
+      - name: _loaded_at
+        description: '{{ doc("_loaded_at") }}'

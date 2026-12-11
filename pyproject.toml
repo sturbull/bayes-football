@@ -10,11 +10,13 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "dbt-core>=1.12.8",
+    "dbt-duckdb>=1.11.1",
+    "duckdb>=2.0.1",
+    "httpx>=0.29.0",
+    "python-dotenv>=1.2.4",
     "typer>=0.29.3",
 ]
-
-[project.scripts]
-bayes-football = "bayes_football.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.11.25,<0.12.0"]
@@ -27,6 +29,8 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
     "rust-just>=1.59.0",
+    "sqlfluff>=4.6.0",
+    "sqlfluff-templater-dbt>=4.6.0",
 ]
 
 [tool.ruff]
@@ -44,3 +48,37 @@ files = ["src", "tests"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers"]
+
+# SQL style for the dbt project. The dbt templater compiles each model with dbt first,
+# so SQLFluff sees the real SQL that ref(), source() and macros produce.
+[tool.sqlfluff.core]
+templater = "dbt"
+dialect = "duckdb"
+max_line_length = 100
+# ST06 wants calculated columns after plain ones; staging models group columns by meaning instead.
+exclude_rules = ["ST06"]
+
+# Source columns such as "HomeTeam" stay quoted, so they read exactly as the provider names
+# them; unquoted they would also break the lower-case identifier rule.
+[tool.sqlfluff.rules.references.quoting]
+ignore_words_regex = "[A-Z]"
+
+[tool.sqlfluff.templater.dbt]
+project_dir = "dbt"
+profiles_dir = "dbt"
+target = "lint"
+
+[tool.sqlfluff.rules.capitalisation.keywords]
+capitalisation_policy = "lower"
+
+[tool.sqlfluff.rules.capitalisation.identifiers]
+extended_capitalisation_policy = "lower"
+
+[tool.sqlfluff.rules.capitalisation.functions]
+extended_capitalisation_policy = "lower"
+
+[tool.sqlfluff.rules.capitalisation.literals]
+capitalisation_policy = "lower"
+
+[tool.sqlfluff.rules.capitalisation.types]
+extended_capitalisation_policy = "lower"

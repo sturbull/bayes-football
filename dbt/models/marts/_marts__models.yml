@@ -1,0 +1,266 @@
+version: 2
+
+models:
+  - name: fct_matches
+    description: >
+      One row per played Championship match from 2021-22 onwards, with results, expected goals
+      and match statistics. This is the input the Bayesian models are fitted to.
+    columns:
+      - name: match_id
+        description: '{{ doc("match_id") }}'
+        data_tests:
+          - unique
+          - not_null
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: match_date
+        description: '{{ doc("match_date") }}'
+        data_tests:
+          - not_null
+      - name: matchday
+        description: The round of fixtures the match belongs to. Current season only.
+      - name: home_team_id
+        description: '{{ doc("home_team_id") }}'
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_teams')
+                field: team_id
+      - name: away_team_id
+        description: '{{ doc("away_team_id") }}'
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_teams')
+                field: team_id
+      - name: home_goals
+        description: '{{ doc("home_goals") }}'
+        data_tests:
+          - not_null
+      - name: away_goals
+        description: '{{ doc("away_goals") }}'
+        data_tests:
+          - not_null
+      - name: result
+        description: '{{ doc("result") }}'
+        data_tests:
+          - not_null
+      - name: half_time_home_goals
+        description: Goals scored by the home club by half-time.
+      - name: half_time_away_goals
+        description: Goals scored by the away club by half-time.
+      - name: home_xg
+        description: '{{ doc("home_xg") }}'
+      - name: away_xg
+        description: '{{ doc("away_xg") }}'
+      - name: home_shots
+        description: Shots by the home club.
+      - name: away_shots
+        description: Shots by the away club.
+      - name: home_shots_on_target
+        description: Home shots on target.
+      - name: away_shots_on_target
+        description: Away shots on target.
+      - name: home_corners
+        description: Corners won by the home club.
+      - name: away_corners
+        description: Corners won by the away club.
+      - name: home_yellow_cards
+        description: Yellow cards shown to home players.
+      - name: away_yellow_cards
+        description: Yellow cards shown to away players.
+      - name: home_red_cards
+        description: Red cards shown to home players.
+      - name: away_red_cards
+        description: Red cards shown to away players.
+
+  - name: fct_fixtures_remaining
+    description: >
+      The current season's matches that haven't been played yet, with kick-off times and
+      status from football-data.org. The season simulator plays these out thousands of times
+      to forecast the final table. Postponed matches stay in this table until they're played.
+    columns:
+      - name: match_id
+        description: '{{ doc("match_id") }}'
+        data_tests:
+          - unique
+          - not_null
+      - name: season
+        description: '{{ doc("season") }}'
+      - name: matchday
+        description: The round of fixtures the match belongs to (1 to 46).
+      - name: match_date
+        description: Scheduled date (UTC date of kick-off).
+        data_tests:
+          - not_null
+      - name: kickoff_utc
+        description: '{{ doc("kickoff_utc") }}'
+        data_tests:
+          - not_null
+      - name: home_team_id
+        description: '{{ doc("home_team_id") }}'
+        data_tests:
+          - not_null
+      - name: away_team_id
+        description: '{{ doc("away_team_id") }}'
+        data_tests:
+          - not_null
+      - name: status
+        description: football-data.org status, for example `timed` or `postponed`.
+        data_tests:
+          - not_null
+
+  - name: fct_match_odds
+    description: >
+      Bookmaker odds for every played match, converted into outcome probabilities with the
+      bookmaker's margin removed. These probabilities are the benchmark the models' match
+      forecasts are scored against.
+
+
+      {{ doc("odds_and_margins") }}
+    columns:
+      - name: match_id
+        description: '{{ doc("match_id") }}'
+        data_tests:
+          - unique
+          - not_null
+      - name: season
+        description: '{{ doc("season") }}'
+      - name: match_date
+        description: '{{ doc("match_date") }}'
+      - name: home_team_id
+        description: '{{ doc("home_team_id") }}'
+      - name: away_team_id
+        description: '{{ doc("away_team_id") }}'
+      - name: avg_home_odds
+        description: Market-average decimal odds for a home win, a day or two before the match.
+      - name: avg_draw_odds
+        description: Market-average decimal odds for a draw, a day or two before the match.
+      - name: avg_away_odds
+        description: Market-average decimal odds for an away win, a day or two before the match.
+      - name: avg_closing_home_odds
+        description: Market-average closing decimal odds for a home win.
+      - name: avg_closing_draw_odds
+        description: Market-average closing decimal odds for a draw.
+      - name: avg_closing_away_odds
+        description: Market-average closing decimal odds for an away win.
+      - name: opening_margin
+        description: Bookmaker margin in the pre-match odds (sum of implied probabilities minus 1).
+      - name: opening_prob_home
+        description: Probability of a home win implied by the pre-match odds, margin removed.
+      - name: opening_prob_draw
+        description: Probability of a draw implied by the pre-match odds, margin removed.
+      - name: opening_prob_away
+        description: Probability of an away win implied by the pre-match odds, margin removed.
+      - name: closing_margin
+        description: Bookmaker margin in the closing odds.
+      - name: closing_prob_home
+        description: Probability of a home win implied by the closing odds, margin removed.
+        data_tests:
+          - not_null
+      - name: closing_prob_draw
+        description: Probability of a draw implied by the closing odds, margin removed.
+        data_tests:
+          - not_null
+      - name: closing_prob_away
+        description: Probability of an away win implied by the closing odds, margin removed.
+        data_tests:
+          - not_null
+
+  - name: fct_standings
+    description: >
+      The Championship table for every season from 2021-22, calculated from results: one row
+      per club per season. Completed seasons give the final table; the current season gives
+      the table to date. Points deductions from the `points_deductions` seed are subtracted.
+      Clubs are ordered by points, then goal difference, then goals scored. The EFL's further
+      tie-breakers (such as head-to-head results) aren't applied here; when needed, ties that
+      survive all three are broken alphabetically by `team_id`.
+    data_tests:
+      - rows_per_group:
+          arguments:
+            group_by: season
+            expected: 24
+      - unique:
+          arguments:
+            column_name: "season || '|' || team_id"
+    columns:
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: team_id
+        description: '{{ doc("team_id") }}'
+        data_tests:
+          - not_null
+      - name: played
+        description: Matches played.
+      - name: won
+        description: Matches won.
+      - name: drawn
+        description: Matches drawn.
+      - name: lost
+        description: Matches lost.
+      - name: goals_for
+        description: Goals scored.
+      - name: goals_against
+        description: Goals conceded.
+      - name: goal_difference
+        description: Goals scored minus goals conceded.
+      - name: points_earned
+        description: Points won on the pitch (3 per win, 1 per draw), before deductions.
+      - name: points_deducted
+        description: Total points deducted this season (0 if none). See the `points_deductions` seed.
+      - name: points
+        description: League points after deductions.
+      - name: league_position
+        description: Position in the table (1 is top).
+        data_tests:
+          - not_null
+
+  - name: dim_teams
+    description: >
+      One row per club in the `team_map` seed, with names, codes and, for current-season
+      clubs, badge, kit, stadium and colours from TheSportsDB. The website's club pages and
+      club-coloured charts read this table.
+    columns:
+      - name: team_id
+        description: '{{ doc("team_id") }}'
+        data_tests:
+          - unique
+          - not_null
+      - name: team_name
+        description: The club's full name.
+      - name: short_name
+        description: Short name for tables and headlines.
+      - name: team_code
+        description: Three-letter code for compact labels.
+      - name: stadium
+        description: Home ground. Current-season clubs only.
+      - name: colour_primary
+        description: >
+          Main club colour as a lower-case hex code: the hand-checked value from the `team_map`
+          seed if there is one, otherwise TheSportsDB's. Every current club must have one,
+          because its club page is themed with it.
+        data_tests:
+          - hex_colour
+          - not_null:
+              config:
+                where: is_current_season
+      - name: colour_secondary
+        description: Second club colour as a lower-case hex code, from the `team_map` seed if set, otherwise TheSportsDB.
+        data_tests:
+          - hex_colour
+      - name: colour_tertiary
+        description: Third club colour as a hex code. Usually null.
+      - name: badge_url
+        description: URL of the club's crest image on TheSportsDB. Current-season clubs only.
+      - name: kit_url
+        description: URL of an image of the club's home kit on TheSportsDB. Current-season clubs only.
+      - name: seasons_in_data
+        description: Number of seasons since 2021-22 the club has spent in the Championship.
+      - name: is_current_season
+        description: True if the club is in the Championship this season.

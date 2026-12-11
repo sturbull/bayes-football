@@ -13,6 +13,10 @@ dist/
 # Raw downloads and the DuckDB warehouse are rebuilt on every run
 data/
 
+# dbt build output and logs
+dbt/target/
+dbt/logs/
+
 # Hand-checked data samples; never committed
 sample_checked/
 

@@ -1,0 +1,89 @@
+version: 2
+
+seeds:
+  - name: team_map
+    description: '{{ doc("team_map") }}'
+    config:
+      column_types:
+        fdorg_team_id: integer
+        tsdb_team_id: varchar
+    columns:
+      - name: team_id
+        description: '{{ doc("team_id") }}'
+        data_tests:
+          - unique
+          - not_null
+      - name: team_name
+        description: The club's full name, for example `West Ham United`.
+        data_tests:
+          - unique
+          - not_null
+      - name: short_name
+        description: Name for tables and headlines where space is short, for example `West Ham`.
+        data_tests:
+          - unique
+          - not_null
+      - name: team_code
+        description: Three-letter code for compact labels on charts and small tables, for example `WHU`.
+        data_tests:
+          - unique
+          - not_null
+      - name: fdco_name
+        description: The club's name in football-data.co.uk files, for example `West Ham`. Used to map that source's rows to `team_id`.
+        data_tests:
+          - unique
+          - not_null
+      - name: fdorg_team_id
+        description: The club's numeric ID in the football-data.org API. Filled in for clubs in the current season; blank for clubs that only appear in earlier seasons, which football-data.org data isn't loaded for.
+        data_tests:
+          - unique
+      - name: tsdb_team_id
+        description: The club's ID in TheSportsDB, used to fetch its badge, kit and colours. Filled in for clubs in the current season only.
+        data_tests:
+          - unique
+      - name: colour_primary
+        description: >
+          Hand-checked main club colour as a lower-case hex code, for example `#7c2c3b`. Set only
+          where TheSportsDB has no colour or has the wrong one; when set, it replaces
+          TheSportsDB's value in `dim_teams`. Check against the club's own branding.
+        data_tests:
+          - hex_colour
+      - name: colour_secondary
+        description: Hand-checked second club colour as a lower-case hex code. Same rules as `colour_primary`.
+        data_tests:
+          - hex_colour
+
+  - name: points_deductions
+    description: '{{ doc("points_deductions") }}'
+    config:
+      column_types:
+        effective_date: date
+    columns:
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: team_id
+        description: '{{ doc("team_id") }}'
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('team_map')
+                field: team_id
+      - name: points_deducted
+        description: Number of points removed from the club's total, as a positive number. A club with two separate sanctions in one season has two rows.
+        data_tests:
+          - not_null
+      - name: effective_date
+        description: Date the deduction took effect in the table. For deductions imposed before a season started, the date of the season's first match.
+        data_tests:
+          - not_null
+      - name: reason
+        description: Short reason for the deduction, for example entering administration or breaching financial rules.
+        data_tests:
+          - not_null
+      - name: source_url
+        description: Link to the announcement or a news report of it.
+        data_tests:
+          - not_null

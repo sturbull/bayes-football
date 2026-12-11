@@ -1,0 +1,108 @@
+version: 2
+
+models:
+  - name: stg_fdco__matches
+    description: >
+      One row per played Championship match from football-data.co.uk, 2021-22 onwards, with
+      readable column names and proper types. Clubs are still identified by this source's
+      names; `int_matches_unified` maps them to `team_id`. Feeds the results, statistics and
+      odds used by every later model.
+    columns:
+      - name: fdco_match_key
+        description: Season, home club name and away club name joined with `|`. Unique, because each club hosts every other club once per season.
+        data_tests:
+          - unique
+          - not_null
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: home_team_name
+        description: Home club's name in football-data.co.uk, for example `West Ham`.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('team_map')
+                field: fdco_name
+      - name: away_team_name
+        description: Away club's name in football-data.co.uk.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('team_map')
+                field: fdco_name
+      - name: match_date
+        description: '{{ doc("match_date") }}'
+        data_tests:
+          - not_null
+      - name: kickoff_time_uk
+        description: Kick-off time in UK local time.
+      - name: home_goals
+        description: '{{ doc("home_goals") }}'
+        data_tests:
+          - not_null
+      - name: away_goals
+        description: '{{ doc("away_goals") }}'
+        data_tests:
+          - not_null
+      - name: result
+        description: '{{ doc("result") }}'
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['H', 'D', 'A']
+      - name: half_time_home_goals
+        description: Goals scored by the home club by half-time.
+      - name: half_time_away_goals
+        description: Goals scored by the away club by half-time.
+      - name: half_time_result
+        description: Half-time result from the home club's point of view (`H`, `D` or `A`).
+      - name: referee
+        description: Referee's initial and surname.
+      - name: home_xg
+        description: '{{ doc("home_xg") }}'
+      - name: away_xg
+        description: '{{ doc("away_xg") }}'
+      - name: home_shots
+        description: Shots by the home club, including blocked and off-target shots.
+      - name: away_shots
+        description: Shots by the away club.
+      - name: home_shots_on_target
+        description: Home shots that would have gone in without a save.
+      - name: away_shots_on_target
+        description: Away shots that would have gone in without a save.
+      - name: home_fouls
+        description: Fouls committed by the home club.
+      - name: away_fouls
+        description: Fouls committed by the away club.
+      - name: home_corners
+        description: Corners won by the home club.
+      - name: away_corners
+        description: Corners won by the away club.
+      - name: home_yellow_cards
+        description: Yellow cards shown to home players.
+      - name: away_yellow_cards
+        description: Yellow cards shown to away players.
+      - name: home_red_cards
+        description: Red cards shown to home players.
+      - name: away_red_cards
+        description: Red cards shown to away players.
+      - name: avg_home_odds
+        description: Market-average decimal odds for a home win, a day or two before the match.
+      - name: avg_draw_odds
+        description: Market-average decimal odds for a draw, a day or two before the match.
+      - name: avg_away_odds
+        description: Market-average decimal odds for an away win, a day or two before the match.
+      - name: avg_closing_home_odds
+        description: Market-average closing decimal odds for a home win.
+      - name: avg_closing_draw_odds
+        description: Market-average closing decimal odds for a draw.
+      - name: avg_closing_away_odds
+        description: Market-average closing decimal odds for an away win.
+      - name: _source_file
+        description: '{{ doc("_source_file") }}'
+      - name: _loaded_at
+        description: '{{ doc("_loaded_at") }}'
