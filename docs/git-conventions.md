@@ -32,11 +32,15 @@ Pick the type from the result, not the effort. A large rewrite that leaves behav
 
 ## Classifying changes in this repository
 
-- A new blog post, or new content in an existing post, is `feat`.
-- A correction to a post's text, code or figures is `fix`.
-- Theme, SCSS, CSS and layout template changes follow the visual rule above.
-- `renv.lock` updates and Quarto configuration are `build`.
-- Commit `_freeze/` output with the source change that produced it, under that change's type. The rendered site is not committed to `main`; `quarto publish gh-pages` pushes it to the `gh-pages` branch.
+- A new pipeline step, CLI command, dbt model, Stan model, site page or scenario-tool feature is `feat`.
+- A correction to ingest code, SQL, model code or a seed (a wrong team mapping or points deduction, say) is `fix`.
+- A change to dbt data tests or pytest tests alone is `test`.
+- dbt descriptions and doc blocks, the README, `CLAUDE.md` and files under `docs/` are `docs`.
+- `uv.lock` and `pyproject.toml` dependency updates, the justfile, the pre-commit config and Quarto configuration are `build`.
+- Changes under `.github/workflows/` are `ci`.
+- Site theme, SCSS, CSS and layout template changes follow the visual rule above.
+- Commit model outputs under `outputs/` with the change that produced them, under that change's type. Raw provider data and the DuckDB warehouse are never committed.
+- The rendered site and the static dbt docs are not committed; GitHub Actions builds them and deploys them to GitHub Pages.
 
 ## Subject
 
@@ -47,10 +51,10 @@ Pick the type from the result, not the effort. A large rewrite that leaves behav
 Examples:
 
 ```text
-✨ feat: added census ethnicity post
-🐛 fix: corrected axis labels
-🎨 style: reformatted theme files
-📦 build: updated renv lockfile
+✨ feat: added season simulator
+🐛 fix: corrected team mapping
+✅ test: added fixture count test
+📦 build: updated uv lockfile
 ```
 
 ## Body
