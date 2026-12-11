@@ -3,7 +3,15 @@
 import numpy as np
 import pytest
 
-from bayes_football.models.m1 import Draws, Priors, stan_data
+from bayes_football.models import m1
+from bayes_football.models.m1 import (
+    Diagnostics,
+    DiagnosticsError,
+    Draws,
+    Priors,
+    stan_data,
+    summarise,
+)
 
 PRIORS = Priors(0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
 
@@ -42,3 +50,43 @@ def test_log_rates_combine_intercept_home_attack_and_defence() -> None:
     assert home_rate[:, 0] == pytest.approx([1.1, 0.3])
     assert away_rate[:, 0] == pytest.approx([-0.6, 0.1])
     assert draws.n_draws == 2
+
+
+def _draws() -> Draws:
+    """Two draws of a 2-club model."""
+    return Draws(
+        intercept=np.array([0.1, 0.3]),
+        home=np.array([0.2, 0.2]),
+        attack=np.array([[0.5, -0.5], [0.3, -0.3]]),
+        defence=np.array([[-0.1, 0.1], [0.1, -0.1]]),
+    )
+
+
+def test_summarise_has_one_row_per_parameter() -> None:
+    table = summarise(_draws(), ("club-a", "club-b"))
+    assert table["parameter"].to_list() == [
+        "intercept",
+        "home",
+        "attack",
+        "attack",
+        "defence",
+        "defence",
+    ]
+    assert table["team_id"].to_list() == [None, None, "club-a", "club-b", "club-a", "club-b"]
+    assert table["mean"].to_list() == pytest.approx([0.2, 0.2, 0.4, -0.4, 0.0, 0.0])
+    assert table["q05"][0] < table["q50"][0] < table["q95"][0]
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_fit_enforces_the_diagnostics_gate(monkeypatch: pytest.MonkeyPatch, passed: bool) -> None:
+    diagnostics = Diagnostics(1.001 if passed else 1.05, 5000, 5000, 0)
+    monkeypatch.setattr(m1, "sample", lambda data, **settings: (_draws(), None))
+    monkeypatch.setattr(m1, "diagnose", lambda fit: diagnostics)
+    empty = np.zeros(0, dtype=np.int64)
+    if passed:
+        draws, checks = m1.fit(2, empty, empty, empty, empty, PRIORS, seed=1)
+        assert checks == diagnostics
+        assert draws.n_draws == 2
+    else:
+        with pytest.raises(DiagnosticsError, match="diagnostics gate"):
+            m1.fit(2, empty, empty, empty, empty, PRIORS, seed=1)

@@ -12,10 +12,12 @@ DBT_DIR = REPO_ROOT / "dbt"
 TEAM_MAP_SEED = DBT_DIR / "seeds" / "team_map.csv"
 # Stan programs; compiled models are written beside them and git-ignored.
 STAN_DIR = REPO_ROOT / "stan"
-# Model outputs, committed to the repo: the latest forecast and the backtest.
+# Model outputs, committed to the repo: the latest forecast, the backtest and model checks.
 OUTPUTS_DIR = REPO_ROOT / "outputs"
 LATEST_DIR = OUTPUTS_DIR / "latest"
 BACKTEST_DIR = OUTPUTS_DIR / "backtest"
+RECOVERY_DIR = OUTPUTS_DIR / "recovery"
+CHECKS_DIR = OUTPUTS_DIR / "checks"
 
 
 @dataclass(frozen=True, order=True)

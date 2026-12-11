@@ -82,6 +82,19 @@ def forecast_state(
     )
 
 
+def current_state(
+    season: str, matches: pl.DataFrame, fixtures: pl.DataFrame, deductions: pl.DataFrame
+) -> SeasonState:
+    """`season` as it stands after its last played match."""
+    played = matches.filter(pl.col("season") == season)
+    as_of = played["match_date"].max()
+    if not isinstance(as_of, date):
+        raise ValueError(f"No matches played in {season} yet, so there is nothing to fit")
+    return build_state(
+        season, as_of, played, fixtures.filter(pl.col("season") == season), deductions
+    )
+
+
 def current_forecast(
     season: str,
     matches: pl.DataFrame,
@@ -96,13 +109,7 @@ def current_forecast(
     The forecast is dated to the last played match and the simulations use a fixed seed, so
     rerunning it on the same data gives the same output.
     """
-    played = matches.filter(pl.col("season") == season)
-    as_of = played["match_date"].max()
-    if not isinstance(as_of, date):
-        raise ValueError(f"No matches played in {season} yet, so M0 has nothing to fit")
-    state = build_state(
-        season, as_of, played, fixtures.filter(pl.col("season") == season), deductions
-    )
+    state = current_state(season, matches, fixtures, deductions)
     model = EqualStrength.fit(state.played_home_goals, state.played_away_goals)
     return forecast_state(
         state,

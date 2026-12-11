@@ -7,6 +7,7 @@ Each pipeline step is a subcommand. The justfile wraps them, so `uv run just ing
 import json
 import logging
 import os
+from dataclasses import asdict
 from importlib.metadata import version
 from typing import Annotated
 
@@ -19,17 +20,20 @@ from bayes_football import warehouse
 from bayes_football.backtest import run_backtest
 from bayes_football.config import (
     BACKTEST_DIR,
+    CHECKS_DIR,
     CURRENT_SEASON,
     DBT_DIR,
     HISTORY_SEASONS,
     LATEST_DIR,
+    RECOVERY_DIR,
     WAREHOUSE_PATH,
 )
 from bayes_football.docs_check import find_gaps
-from bayes_football.forecast import current_forecast
+from bayes_football.forecast import current_forecast, current_state
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
 from bayes_football.models import m1
+from bayes_football.posterior_predictive import check as posterior_check
 from bayes_football.prior_predictive import (
     CANDIDATE_PRIORS,
     N_CLUBS,
@@ -38,6 +42,7 @@ from bayes_football.prior_predictive import (
     season_metrics,
     simulate_seasons,
 )
+from bayes_football.recovery import coverage_summary, recover
 from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS
 
 app = typer.Typer(no_args_is_help=True, help="Forecast the final EFL Championship table.")
@@ -196,6 +201,126 @@ def prior_check(seed: Seed = DEFAULT_SEED) -> None:
     real = season_metrics(real_seasons(played, tuple(s.label for s in HISTORY_SEASONS)))
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, fmt_str_lengths=40):
         typer.echo(compare(prior_metrics, real))
+
+
+@app.command()
+def fit(seed: Seed = DEFAULT_SEED) -> None:
+    """Fit M1 to the current season with each prior option and write outputs/latest/.
+
+    Every fit must pass the diagnostics gate. If any fails, nothing is written, so the
+    previous outputs stay in place, and the command exits with an error.
+    """
+    con = warehouse.connect()
+    state = current_state(
+        CURRENT_SEASON.label,
+        warehouse.played_matches(con),
+        warehouse.remaining_fixtures(con),
+        warehouse.points_deductions(con),
+    )
+    ratings = []
+    diagnostics = []
+    for name, priors in m1.PRIOR_OPTIONS.items():
+        draws, checks = m1.fit(
+            len(state.clubs),
+            state.played_home,
+            state.played_away,
+            state.played_home_goals,
+            state.played_away_goals,
+            priors,
+            seed,
+        )
+        labels = {"model": "m1", "priors": name, "season": state.season, "as_of": state.as_of}
+        ratings.append(
+            m1.summarise(draws, state.clubs).with_columns(
+                **{k: pl.lit(v) for k, v in labels.items()}
+            )
+        )
+        diagnostics.append(labels | asdict(checks))
+    LATEST_DIR.mkdir(parents=True, exist_ok=True)
+    pl.concat(ratings).write_parquet(LATEST_DIR / "m1_ratings.parquet")
+    pl.DataFrame(diagnostics).write_parquet(LATEST_DIR / "m1_diagnostics.parquet")
+    for row in diagnostics:
+        typer.echo(
+            f"{row['priors']:<12} R-hat {row['max_rhat']:.4f}  ESS bulk {row['min_ess_bulk']:.0f}"
+            f"  tail {row['min_ess_tail']:.0f}  divergences {row['divergences']}"
+        )
+    typer.echo(f"M1 fitted to {state.played_home.size} matches; written to {LATEST_DIR}")
+
+
+@app.command()
+def ppc(seed: Seed = DEFAULT_SEED) -> None:
+    """Posterior predictive checks of M1 on the current season; writes outputs/checks/."""
+    con = warehouse.connect()
+    state = current_state(
+        CURRENT_SEASON.label,
+        warehouse.played_matches(con),
+        warehouse.remaining_fixtures(con),
+        warehouse.points_deductions(con),
+    )
+    rng = np.random.default_rng(seed)
+    checks = []
+    for name, priors in m1.PRIOR_OPTIONS.items():
+        draws, _ = m1.fit(
+            len(state.clubs),
+            state.played_home,
+            state.played_away,
+            state.played_home_goals,
+            state.played_away_goals,
+            priors,
+            seed,
+        )
+        labels = {"model": "m1", "priors": name, "season": state.season, "as_of": state.as_of}
+        checks.append(
+            posterior_check(draws, state, rng).with_columns(
+                **{key: pl.lit(value) for key, value in labels.items()}
+            )
+        )
+    results = pl.concat(checks)
+    CHECKS_DIR.mkdir(parents=True, exist_ok=True)
+    results.write_parquet(CHECKS_DIR / "m1_ppc.parquet")
+    columns = ["statistic", "observed", "replicated_q05", "replicated_median", "replicated_q95"]
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=2):
+        for name in m1.PRIOR_OPTIONS:
+            fit_checks = results.filter(pl.col("priors") == name)
+            typer.echo(f"Priors {name}")
+            typer.echo(
+                fit_checks.filter(pl.col("group") != "club").select(
+                    "group", *columns, "percentile", "flagged"
+                )
+            )
+            clubs = fit_checks.filter(pl.col("group") == "club")
+            flagged = clubs.filter("flagged")
+            typer.echo(f"Club totals flagged: {flagged.height} of {clubs.height}")
+            if flagged.height:
+                typer.echo(flagged.select("team_id", *columns, "percentile"))
+    typer.echo(f"Checks written to {CHECKS_DIR}")
+
+
+@app.command()
+def recovery(
+    simulations: Annotated[int, typer.Option(help="Simulated seasons per set of priors.")] = 50,
+    seed: Seed = DEFAULT_SEED,
+) -> None:
+    """Check M1 recovers known parameters, and write the results to outputs/recovery/."""
+    runs = [recover(name, priors, simulations, seed) for name, priors in m1.PRIOR_OPTIONS.items()]
+    parameters = pl.concat([run.parameters for run in runs])
+    fits = pl.concat([run.fits for run in runs])
+    RECOVERY_DIR.mkdir(parents=True, exist_ok=True)
+    parameters.write_parquet(RECOVERY_DIR / "m1_parameters.parquet")
+    fits.write_parquet(RECOVERY_DIR / "m1_fits.parquet")
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=3):
+        typer.echo(coverage_summary(parameters))
+        typer.echo(
+            fits.group_by("priors", maintain_order=True).agg(
+                pl.len().alias("fits"),
+                pl.col("passed").sum().alias("passed_gate"),
+                pl.col("max_rhat").max(),
+                pl.col("min_ess_bulk").min(),
+                pl.col("min_ess_tail").min(),
+                pl.col("divergences").sum(),
+            )
+        )
+    typer.echo(f"Recovery written to {RECOVERY_DIR}")
 
 
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})

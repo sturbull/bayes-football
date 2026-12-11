@@ -10,6 +10,7 @@ from typing import Any
 
 import cmdstanpy
 import numpy as np
+import polars as pl
 from numpy.typing import NDArray
 
 from bayes_football.config import STAN_DIR
@@ -18,6 +19,18 @@ STAN_FILE = STAN_DIR / "m1_poisson.stan"
 
 IntArray = NDArray[np.int64]
 FloatArray = NDArray[np.float64]
+
+# The diagnostics gate agreed for Phase 3: a fit is trusted only if every parameter has
+# R-hat below MAX_RHAT and bulk and tail effective sample sizes above MIN_ESS, and the
+# sampler reported no divergent transitions.
+MAX_RHAT = 1.01
+MIN_ESS = 400
+
+# Sampler settings for real fits: 4 chains of 2,500 draws after 1,000 warm-up iterations
+# each, giving 10,000 draws: one per simulated season.
+CHAINS = 4
+WARMUP = 1000
+DRAWS_PER_CHAIN = 2500
 
 
 @dataclass(frozen=True)
@@ -119,3 +132,97 @@ def sample(
         defence=np.asarray(fit.stan_variable("defence"), dtype=np.float64),
     )
     return draws, fit
+
+
+@dataclass(frozen=True)
+class Diagnostics:
+    """The worst value of each convergence diagnostic across M1's parameters.
+
+    R-hat compares the spread within each chain with the spread between chains; near 1 means
+    the chains agree. Effective sample size (ESS) is how many independent draws the
+    correlated draws are worth, for the centre (bulk) and the extremes (tail). A divergence
+    is a step where the sampler's simulation broke down, a sign it may have missed part of
+    the posterior.
+    """
+
+    max_rhat: float
+    min_ess_bulk: float
+    min_ess_tail: float
+    divergences: int
+
+    @property
+    def passed(self) -> bool:
+        """Whether the fit meets the diagnostics gate."""
+        return (
+            self.max_rhat < MAX_RHAT
+            and self.min_ess_bulk > MIN_ESS
+            and self.min_ess_tail > MIN_ESS
+            and self.divergences == 0
+        )
+
+
+def diagnose(fit: cmdstanpy.CmdStanMCMC) -> Diagnostics:
+    """Summarise a fit's convergence diagnostics over its parameters (not the log density)."""
+    summary = fit.summary().drop(index="lp__")
+    divergences = fit.divergences
+    return Diagnostics(
+        max_rhat=float(summary["R_hat"].max()),
+        min_ess_bulk=float(summary["ESS_bulk"].min()),
+        min_ess_tail=float(summary["ESS_tail"].min()),
+        divergences=int(divergences.sum()) if divergences is not None else 0,
+    )
+
+
+class DiagnosticsError(RuntimeError):
+    """A fit failed the diagnostics gate, so its draws must not be used."""
+
+
+def fit(
+    n_clubs: int,
+    home: IntArray,
+    away: IntArray,
+    home_goals: IntArray,
+    away_goals: IntArray,
+    priors: Priors,
+    seed: int,
+) -> tuple[Draws, Diagnostics]:
+    """Fit M1 to played matches with the real-fit sampler settings, enforcing the gate.
+
+    Raises DiagnosticsError rather than returning draws from a fit that fails the gate.
+    """
+    draws, stan_fit = sample(
+        stan_data(n_clubs, home, away, home_goals, away_goals, priors),
+        chains=CHAINS,
+        warmup=WARMUP,
+        draws_per_chain=DRAWS_PER_CHAIN,
+        seed=seed,
+    )
+    diagnostics = diagnose(stan_fit)
+    if not diagnostics.passed:
+        raise DiagnosticsError(
+            f"M1 failed the diagnostics gate (R-hat < {MAX_RHAT}, bulk and tail ESS > "
+            f"{MIN_ESS}, no divergences): {diagnostics}"
+        )
+    return draws, diagnostics
+
+
+def summarise(draws: Draws, clubs: tuple[str, ...]) -> pl.DataFrame:
+    """Posterior mean, sd and 90% interval of every parameter, on the log scale.
+
+    One row each for the intercept and home advantage (team_id null), then one per club for
+    attack and for defence.
+    """
+    values = np.column_stack([draws.intercept, draws.home, draws.attack, draws.defence])
+    lower, median, upper = np.quantile(values, [0.05, 0.5, 0.95], axis=0)
+    return pl.DataFrame(
+        {
+            "parameter": ["intercept", "home"] + ["attack"] * len(clubs) + ["defence"] * len(clubs),
+            "team_id": [None, None, *clubs, *clubs],
+            "mean": values.mean(axis=0),
+            "sd": values.std(axis=0, ddof=1),
+            "q05": lower,
+            "q50": median,
+            "q95": upper,
+        },
+        schema_overrides={"team_id": pl.String},
+    )

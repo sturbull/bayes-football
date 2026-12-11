@@ -36,6 +36,15 @@ uv run just transform   # build the dbt models and run their tests
 uv run just docs-open   # generate the dbt docs site and open it
 uv run just simulate    # forecast the current season and write outputs/latest/
 uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write outputs/backtest/
+uv run just fit         # fit M1 to the current season; fails if the sampler diagnostics fail
+```
+
+Checks on the M1 model itself:
+
+```sh
+uv run just prior-check # simulate seasons from candidate priors and compare them with real ones
+uv run just recovery    # fit M1 to simulated seasons and check it recovers the known ratings
+uv run just ppc         # replay this season's matches from the fitted M1 and compare with reality
 ```
 
 Forecasts use 10,000 simulated seasons and a fixed random seed, so the same data always gives the same output. Both commands take `--simulations` and `--seed`.
