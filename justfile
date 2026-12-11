@@ -44,6 +44,10 @@ simulate:
 backtest:
     uv run python -m bayes_football backtest
 
+# Simulate seasons from M1's candidate priors and compare them with real seasons
+prior-check:
+    uv run python -m bayes_football prior-check
+
 # Ingest, then transform
 pipeline: ingest transform
 

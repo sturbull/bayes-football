@@ -5,10 +5,13 @@ Each pipeline step is a subcommand. The justfile wraps them, so `uv run just ing
 """
 
 import json
+import logging
 import os
 from importlib.metadata import version
 from typing import Annotated
 
+import cmdstanpy
+import numpy as np
 import polars as pl
 import typer
 
@@ -26,6 +29,15 @@ from bayes_football.docs_check import find_gaps
 from bayes_football.forecast import current_forecast
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
+from bayes_football.models import m1
+from bayes_football.prior_predictive import (
+    CANDIDATE_PRIORS,
+    N_CLUBS,
+    compare,
+    real_seasons,
+    season_metrics,
+    simulate_seasons,
+)
 from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS
 
 app = typer.Typer(no_args_is_help=True, help="Forecast the final EFL Championship table.")
@@ -34,6 +46,9 @@ app = typer.Typer(no_args_is_help=True, help="Forecast the final EFL Championshi
 @app.callback()
 def main() -> None:
     """Run bayes-football pipeline steps."""
+    # cmdstanpy logs every compile and chain at INFO; keep warnings and errors only. Its
+    # get_logger() sets the logger up on first use, so the level is changed after that.
+    cmdstanpy.utils.get_logger().setLevel(logging.WARNING)
 
 
 @app.command("version")
@@ -164,6 +179,23 @@ def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAUL
     for metric, model, value in summary.iter_rows():
         typer.echo(f"{metric:<16} {model:<14} {value:.4f}")
     typer.echo(f"Backtest written to {BACKTEST_DIR}")
+
+
+@app.command("prior-check")
+def prior_check(seed: Seed = DEFAULT_SEED) -> None:
+    """Compare M1's candidate priors with real seasons by simulating seasons from each."""
+    rng = np.random.default_rng(seed)
+    empty = np.zeros(0, dtype=np.int64)
+    prior_metrics = {}
+    for name, priors in CANDIDATE_PRIORS.items():
+        # With no matches the posterior is the prior, so this samples from the prior.
+        data = m1.stan_data(N_CLUBS, empty, empty, empty, empty, priors)
+        draws, _ = m1.sample(data, chains=4, warmup=1000, draws_per_chain=1000, seed=seed)
+        prior_metrics[name] = season_metrics(simulate_seasons(draws, rng))
+    played = warehouse.played_matches(warehouse.connect())
+    real = season_metrics(real_seasons(played, tuple(s.label for s in HISTORY_SEASONS)))
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, fmt_str_lengths=40):
+        typer.echo(compare(prior_metrics, real))
 
 
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})

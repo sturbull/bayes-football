@@ -10,6 +10,8 @@ RAW_DIR = DATA_DIR / "raw"
 WAREHOUSE_PATH = DATA_DIR / "warehouse.duckdb"
 DBT_DIR = REPO_ROOT / "dbt"
 TEAM_MAP_SEED = DBT_DIR / "seeds" / "team_map.csv"
+# Stan programs; compiled models are written beside them and git-ignored.
+STAN_DIR = REPO_ROOT / "stan"
 # Model outputs, committed to the repo: the latest forecast and the backtest.
 OUTPUTS_DIR = REPO_ROOT / "outputs"
 LATEST_DIR = OUTPUTS_DIR / "latest"
