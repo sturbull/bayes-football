@@ -1,6 +1,6 @@
-# Runs on each commit once `just setup` has installed the hook, and in CI through `just check`.
-# Local hooks run from the project environment, so their versions come from uv.lock. Python
-# tools run as `python -m <tool>` because some Windows security settings block their launchers.
+# Runs on each commit through .githooks/pre-commit (set up by `just setup`), and in CI through
+# `just check`; both run it inside the project's container. Local hooks run from the project
+# environment, so their versions come from uv.lock.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

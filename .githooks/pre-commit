@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the pre-commit hooks (.pre-commit-config.yaml) on the staged files, inside the
+# project's container. `just setup` points git here with `git config core.hooksPath .githooks`.
+exec docker compose run --rm -T app uv run python -m pre_commit run

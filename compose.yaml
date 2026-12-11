@@ -1,0 +1,18 @@
+# One service, `app`, built from the Dockerfile. The justfile runs every recipe through it:
+#   docker compose run --rm app <command>
+services:
+  app:
+    build: .
+    image: bayes-football:dev
+    working_dir: /workspace
+    volumes:
+      # The repo, so the container reads and writes the same files as the host.
+      - .:/workspace
+      # Caches that outlive each container: uv downloads, pre-commit hook environments, mypy.
+      - cache:/root/.cache
+    environment:
+      # Passed through only when set on the host, as in CI. Locally the key comes from .env.
+      - FOOTBALL_DATA_ORG_API_KEY
+
+volumes:
+  cache:

@@ -19,8 +19,9 @@ This section overrides the global data-inspection rules for this project only.
 
 ## Conventions
 
-- Python 3.13, managed by uv. Add packages with `uv add`; never edit `uv.lock` by hand.
-- Run tasks through the justfile. `uv run just check` runs everything CI runs.
+- Python 3.13, managed by uv. Add packages with `uv add`; never edit `uv.lock` by hand. Rebuild the image (`uv run just image`) after a dependency change.
+- Everything runs in the Linux container (`Dockerfile`, `compose.yaml`). On Windows, `uv run just <recipe>` sends each recipe line to the container; `[script]` recipes run on the host. `uv run just check` runs everything CI runs. For a one-off command use `docker compose run --rm app <command>`.
+- The Windows `.venv` exists only for `just` and the editor. Don't run pipeline steps, tests or Stan from it: an IT-managed Defender rule blocks RTools' `bash.exe`, so CmdStan can't build on Windows. Don't work around that rule.
 - Run Python tools as `uv run python -m <tool>` (and dbt through `python -m bayes_football dbt ...`). Windows security settings on Steven's machine block some uv-generated `.exe` launchers; a first-run "Access is denied" from a new launcher sometimes clears on retry.
 - polars for dataframes. Type hints on every function; mypy runs in strict mode.
 - SQL style is enforced by SQLFluff (config in `pyproject.toml`), linting through the dbt `lint` target.
