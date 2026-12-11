@@ -1,0 +1,27 @@
+season,zone,zone_label,first_position,last_position
+2021-22,champions,Champions,1,1
+2021-22,automatic_promotion,Automatic promotion,1,2
+2021-22,play_offs,Play-offs,3,6
+2021-22,relegation,Relegation,22,24
+2022-23,champions,Champions,1,1
+2022-23,automatic_promotion,Automatic promotion,1,2
+2022-23,play_offs,Play-offs,3,6
+2022-23,relegation,Relegation,22,24
+2023-24,champions,Champions,1,1
+2023-24,automatic_promotion,Automatic promotion,1,2
+2023-24,play_offs,Play-offs,3,6
+2023-24,relegation,Relegation,22,24
+2024-25,champions,Champions,1,1
+2024-25,automatic_promotion,Automatic promotion,1,2
+2024-25,play_offs,Play-offs,3,6
+2024-25,relegation,Relegation,22,24
+2025-26,champions,Champions,1,1
+2025-26,automatic_promotion,Automatic promotion,1,2
+2025-26,play_offs,Play-offs,3,6
+2025-26,relegation,Relegation,22,24
+2026-27,champions,Champions,1,1
+2026-27,automatic_promotion,Automatic promotion,1,2
+2026-27,play_offs,Play-offs,3,8
+2026-27,play_off_semi_finals,Play-off semi-finals,3,4
+2026-27,play_off_eliminators,Play-off eliminators,5,8
+2026-27,relegation,Relegation,22,24

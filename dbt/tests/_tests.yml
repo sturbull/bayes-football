@@ -9,6 +9,12 @@ data_tests:
       source has corrected. This replaced a comparison with football-data.org's league table,
       which lags its own match feed and doesn't apply points deductions.
 
+  - name: assert_season_zones_valid
+    description: >
+      Every zone in the season_zones seed lies within positions 1 to 24 with its first position
+      no lower than its last, and every season with matches has zones. Without zones, a
+      season's forecast would report no promotion or relegation probabilities.
+
   - name: assert_finished_matches_have_results
     description: >
       Warning only: lists matches football-data.org says have finished but football-data.co.uk

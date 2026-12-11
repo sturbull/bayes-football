@@ -10,12 +10,24 @@ import webbrowser
 from importlib.metadata import version
 from typing import Annotated
 
+import polars as pl
 import typer
 
-from bayes_football.config import DBT_DIR, WAREHOUSE_PATH
+from bayes_football import warehouse
+from bayes_football.backtest import run_backtest
+from bayes_football.config import (
+    BACKTEST_DIR,
+    CURRENT_SEASON,
+    DBT_DIR,
+    HISTORY_SEASONS,
+    LATEST_DIR,
+    WAREHOUSE_PATH,
+)
 from bayes_football.docs_check import find_gaps
+from bayes_football.forecast import current_forecast
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
+from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS
 
 app = typer.Typer(no_args_is_help=True, help="Forecast the final EFL Championship table.")
 
@@ -104,6 +116,58 @@ def docs_check(
     if gaps:
         raise typer.Exit(code=1)
     typer.echo("Every dbt object in the project has a description.")
+
+
+Simulations = Annotated[int, typer.Option(min=1, help="Number of simulated seasons per forecast.")]
+Seed = Annotated[
+    int, typer.Option(help="Random seed. The same seed and data give the same output.")
+]
+
+
+@app.command()
+def simulate(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAULT_SEED) -> None:
+    """Forecast the current season's final table with M0 and write it to outputs/latest/."""
+    con = warehouse.connect()
+    forecast = current_forecast(
+        CURRENT_SEASON.label,
+        warehouse.played_matches(con),
+        warehouse.remaining_fixtures(con),
+        warehouse.points_deductions(con),
+        warehouse.season_zones(con),
+        simulations,
+        seed,
+    )
+    LATEST_DIR.mkdir(parents=True, exist_ok=True)
+    forecast.positions.write_parquet(LATEST_DIR / "positions.parquet")
+    forecast.zones.write_parquet(LATEST_DIR / "zones.parquet")
+    typer.echo(f"Forecast for {CURRENT_SEASON.label} written to {LATEST_DIR}")
+
+
+@app.command()
+def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAULT_SEED) -> None:
+    """Backtest M0 and closing odds on completed seasons and write to outputs/backtest/."""
+    con = warehouse.connect()
+    results = run_backtest(
+        tuple(season.label for season in HISTORY_SEASONS),
+        warehouse.played_matches(con),
+        warehouse.closing_probabilities(con),
+        warehouse.points_deductions(con),
+        warehouse.season_zones(con),
+        simulations,
+        seed,
+    )
+    BACKTEST_DIR.mkdir(parents=True, exist_ok=True)
+    for name, frame in vars(results).items():
+        frame.write_parquet(BACKTEST_DIR / f"{name}.parquet")
+    summary = (
+        results.scores.filter(pl.col("zone").is_null())
+        .group_by("metric", "model")
+        .agg(pl.col("value").mean())
+        .sort("metric", "model")
+    )
+    for metric, model, value in summary.iter_rows():
+        typer.echo(f"{metric:<16} {model:<14} {value:.4f}")
+    typer.echo(f"Backtest written to {BACKTEST_DIR}")
 
 
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})

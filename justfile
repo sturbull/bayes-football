@@ -23,6 +23,14 @@ ingest:
 transform:
     uv run python -m bayes_football transform
 
+# Forecast the current season with M0 and write outputs/latest/
+simulate:
+    uv run python -m bayes_football simulate
+
+# Backtest the models on completed seasons and write outputs/backtest/
+backtest:
+    uv run python -m bayes_football backtest
+
 # Ingest, then transform
 pipeline: ingest transform
 

@@ -87,3 +87,43 @@ seeds:
         description: Link to the announcement or a news report of it.
         data_tests:
           - not_null
+
+  - name: season_zones
+    description: '{{ doc("season_zones") }}'
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "season || '|' || zone"
+    columns:
+      - name: season
+        description: '{{ doc("season") }}'
+        data_tests:
+          - not_null
+      - name: zone
+        description: >
+          Identifier for the zone, used in model outputs. `play_offs` covers every play-off
+          place in every season; from 2026-27 it is also split into `play_off_semi_finals` and
+          `play_off_eliminators`.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - champions
+                  - automatic_promotion
+                  - play_offs
+                  - play_off_semi_finals
+                  - play_off_eliminators
+                  - relegation
+      - name: zone_label
+        description: The zone's name as shown on the site, for example `Play-off eliminators`.
+        data_tests:
+          - not_null
+      - name: first_position
+        description: Highest league position in the zone (1 is top of the table).
+        data_tests:
+          - not_null
+      - name: last_position
+        description: Lowest league position in the zone. Equal to `first_position` for a one-place zone such as `champions`.
+        data_tests:
+          - not_null
