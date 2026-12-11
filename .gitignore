@@ -13,6 +13,10 @@ dist/
 # Raw downloads and the DuckDB warehouse are rebuilt on every run
 data/
 
+# Compiled Stan models (built in the container); only the .stan programs are committed
+stan/*
+!stan/*.stan
+
 # dbt build output and logs
 dbt/target/
 dbt/logs/
