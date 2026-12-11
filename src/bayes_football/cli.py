@@ -6,7 +6,6 @@ Each pipeline step is a subcommand. The justfile wraps them, so `uv run just ing
 
 import json
 import os
-import webbrowser
 from importlib.metadata import version
 from typing import Annotated
 
@@ -84,13 +83,10 @@ def transform() -> None:
 
 
 @app.command()
-def docs(open_browser: Annotated[bool, typer.Option("--open/--no-open")] = False) -> None:
+def docs() -> None:
     """Generate the static dbt docs site (one self-contained HTML file)."""
     run_dbt(["docs", "generate", "--static"])
-    page = DBT_DIR / "target" / "static_index.html"
-    typer.echo(f"dbt docs written to {page}")
-    if open_browser:
-        webbrowser.open(page.as_uri())
+    typer.echo(f"dbt docs written to {DBT_DIR / 'target' / 'static_index.html'}")
 
 
 @app.command("docs-check")

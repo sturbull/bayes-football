@@ -4,13 +4,13 @@ Forecasts of the final 2026-27 EFL Championship table from Bayesian models, upda
 
 It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site will explain the Bayesian fundamentals as well as the model behind the current forecast.
 
-**Status:** Phase 2, season simulator and backtests. The first forecasts come from M0, a baseline that treats every club as equal from here on; the Bayesian models follow in Phase 3.
+**Status:** Phase 3, M1. The current forecasts come from M0, a baseline that treats every club as equal from here on; M1, the first Bayesian model, is being built.
 
 ## Stack
 
 | Layer | Tools |
 |---|---|
-| Environment | Python 3.13, uv |
+| Environment | Python 3.13, uv, Docker |
 | Data | football-data.co.uk, football-data.org, TheSportsDB |
 | Warehouse and transform | DuckDB, dbt-core, SQLFluff |
 | Models | Stan via cmdstanpy, cross-checked with Bambi (planned) |
@@ -19,11 +19,11 @@ It's a learning project and a worked example of an open analytics stack: a dbt d
 
 ## Running it locally
 
-You need [uv](https://docs.astral.sh/uv/). It installs Python 3.13 and every package at the versions pinned in `uv.lock`.
+You need [uv](https://docs.astral.sh/uv/) and [Docker](https://docs.docker.com/get-docker/). Every task runs inside the project's Linux container (`Dockerfile`, `compose.yaml`), which holds Python 3.13, the packages pinned in `uv.lock`, a C++ compiler and CmdStan. Stan needs the compiler, and the container gives the same toolchain on every machine and in CI. `just` sends each task to the container for you; the local `.venv` serves only `just` and your editor.
 
 ```sh
-uv sync                 # create the environment
-uv run just setup       # also install the git pre-commit hook
+uv sync                 # create the local environment for just and the editor
+uv run just setup       # build the image and install the git pre-commit hook
 uv run just check       # run the hooks and tests, as CI does
 uv run just --list      # show every task
 ```
@@ -33,14 +33,14 @@ To build the data pipeline, copy `.env.example` to `.env` and add a free [footba
 ```sh
 uv run just ingest      # download source data to data/raw/ and load it into DuckDB
 uv run just transform   # build the dbt models and run their tests
-uv run just docs        # generate the dbt docs site and open it
+uv run just docs-open   # generate the dbt docs site and open it
 uv run just simulate    # forecast the current season and write outputs/latest/
 uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write outputs/backtest/
 ```
 
 Forecasts use 10,000 simulated seasons and a fixed random seed, so the same data always gives the same output. Both commands take `--simulations` and `--seed`.
 
-Tools run as `python -m <tool>` rather than through their own launchers, because some Windows security settings block the launchers uv generates. To run any other dbt command, use `uv run python -m bayes_football dbt <command>`.
+After a dependency change, rebuild the image with `uv run just image`. To run any other command in the container, use `docker compose run --rm app <command>`; for dbt, that is `docker compose run --rm app uv run python -m bayes_football dbt <command>`.
 
 ## Data
 
@@ -58,8 +58,8 @@ Data provided by football-data.org. Club crests are the clubs' trade marks; this
 |---|---|---|
 | 0 | Project foundation: environment, linting, type checks, tests, CI | Done |
 | 1 | Data pipeline: ingestion, dbt models, tests and docs | Done |
-| 2 | Season simulator, benchmark forecasts, scoring and backtests | In progress |
-| 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | Planned |
+| 2 | Season simulator, benchmark forecasts, scoring and backtests | Done |
+| 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | In progress |
 | 4 | Website: forecast, club pages, How it works, scenario tool, model log | Planned |
 | 5 | Scheduled updates after each matchday, and hosted dbt docs | Planned |
 | 6 | First public release, followed by the M2 hierarchical model | Planned |
