@@ -14,6 +14,9 @@ dependencies = [
     "dbt-duckdb>=1.11.1",
     "duckdb>=2.0.1",
     "httpx>=0.29.0",
+    "numpy>=2.5.5",
+    "polars>=2.2.0",
+    "pyarrow>=26.0.1",
     "python-dotenv>=1.2.4",
     "typer>=0.29.3",
 ]

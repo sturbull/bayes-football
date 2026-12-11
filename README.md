@@ -4,7 +4,7 @@ Forecasts of the final 2026-27 EFL Championship table from Bayesian models, upda
 
 It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site will explain the Bayesian fundamentals as well as the model behind the current forecast.
 
-**Status:** Phase 1, data pipeline. There are no forecasts yet.
+**Status:** Phase 2, season simulator and backtests. The first forecasts come from M0, a baseline that treats every club as equal from here on; the Bayesian models follow in Phase 3.
 
 ## Stack
 
@@ -34,7 +34,11 @@ To build the data pipeline, copy `.env.example` to `.env` and add a free [footba
 uv run just ingest      # download source data to data/raw/ and load it into DuckDB
 uv run just transform   # build the dbt models and run their tests
 uv run just docs        # generate the dbt docs site and open it
+uv run just simulate    # forecast the current season and write outputs/latest/
+uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write outputs/backtest/
 ```
+
+Forecasts use 10,000 simulated seasons and a fixed random seed, so the same data always gives the same output. Both commands take `--simulations` and `--seed`.
 
 Tools run as `python -m <tool>` rather than through their own launchers, because some Windows security settings block the launchers uv generates. To run any other dbt command, use `uv run python -m bayes_football dbt <command>`.
 
@@ -53,11 +57,11 @@ Data provided by football-data.org. Club crests are the clubs' trade marks; this
 | Phase | Adds | Status |
 |---|---|---|
 | 0 | Project foundation: environment, linting, type checks, tests, CI | Done |
-| 1 | Data pipeline: ingestion, dbt models and tests, hosted dbt docs | In progress |
-| 2 | Season simulator, benchmark forecasts, scoring and backtests | Planned |
+| 1 | Data pipeline: ingestion, dbt models, tests and docs | Done |
+| 2 | Season simulator, benchmark forecasts, scoring and backtests | In progress |
 | 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | Planned |
 | 4 | Website: forecast, club pages, How it works, scenario tool, model log | Planned |
-| 5 | Scheduled updates after each matchday | Planned |
+| 5 | Scheduled updates after each matchday, and hosted dbt docs | Planned |
 | 6 | First public release, followed by the M2 hierarchical model | Planned |
 
 Later work will add:

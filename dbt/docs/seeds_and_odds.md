@@ -20,6 +20,21 @@ club's points regardless of when in the season it was announced. Only deductions
 Championship table are listed; deductions that hit a club after it left the division are not.
 {% enddocs %}
 
+{% docs season_zones %}
+The table positions that decide each club's season, one row per season and zone. The forecast
+reports the probability of finishing in each zone, and the backtest scores those probabilities.
+
+The zones change with the competition's rules, so they're stored per season rather than in
+code. Up to 2025-26 the top two were promoted, 3rd to 6th went into the play-offs and 22nd to
+24th were relegated. From 2026-27 the play-offs cover 3rd to 8th: 3rd and 4th go straight to
+the two-legged semi-finals, while 5th to 8th play one-legged eliminators (5th v 8th, 6th v 7th)
+for the other two semi-final places. EFL clubs approved the change on 5 March 2026
+([Sky Sports](https://www.skysports.com/football/news/13571710/championship-play-offs-change-explained-how-revamped-2026-27-format-from-top-six-to-top-eight-will-work)).
+
+Zones can overlap: `champions` sits inside `automatic_promotion`, and the two 2026-27 play-off
+stages sit inside `play_offs`.
+{% enddocs %}
+
 {% docs odds_and_margins %}
 Decimal odds of 2.50 mean a winning 1-unit bet returns 2.50 units, so the bookmaker is implying
 a probability of 1 / 2.50 = 40%. Adding the implied probabilities of every outcome in a market

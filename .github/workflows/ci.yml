@@ -48,3 +48,9 @@ jobs:
 
       - name: Check every built column is documented
         run: uv run just docs-check
+
+      - name: Forecast the current season
+        run: uv run just simulate
+
+      - name: Backtest on completed seasons
+        run: uv run just backtest
