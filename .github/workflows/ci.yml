@@ -63,5 +63,11 @@ jobs:
       - name: Forecast the current season
         run: docker compose run --rm -T app just simulate
 
+      - name: Fit M1 to the current season (fails if the diagnostics gate fails)
+        run: docker compose run --rm -T app just fit
+
       - name: Backtest on completed seasons
         run: docker compose run --rm -T app just backtest
+
+      - name: Check M1 recovers known parameters
+        run: docker compose run --rm -T app just recovery

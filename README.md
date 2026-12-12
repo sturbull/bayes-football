@@ -4,7 +4,7 @@ Forecasts of the final 2026-27 EFL Championship table from Bayesian models, upda
 
 It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site will explain the Bayesian fundamentals as well as the model behind the current forecast.
 
-**Status:** Phase 3, M1. The current forecasts come from M0, a baseline that treats every club as equal from here on; M1, the first Bayesian model, is being built.
+**Status:** Phase 3, M1. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
 
 ## Stack
 
@@ -13,7 +13,7 @@ It's a learning project and a worked example of an open analytics stack: a dbt d
 | Environment | Python 3.13, uv, Docker |
 | Data | football-data.co.uk, football-data.org, TheSportsDB |
 | Warehouse and transform | DuckDB, dbt-core, SQLFluff |
-| Models | Stan via cmdstanpy, cross-checked with Bambi (planned) |
+| Models | Stan via cmdstanpy, cross-checked with PyMC |
 | Site | Quarto and Observable JS, hosted on GitHub Pages (planned) |
 | Automation | just, pre-commit, GitHub Actions |
 
@@ -36,6 +36,16 @@ uv run just transform   # build the dbt models and run their tests
 uv run just docs-open   # generate the dbt docs site and open it
 uv run just simulate    # forecast the current season and write outputs/latest/
 uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write outputs/backtest/
+uv run just fit         # fit M1 to the current season; fails if the sampler diagnostics fail
+```
+
+Checks on the M1 model itself:
+
+```sh
+uv run just prior-check # simulate seasons from candidate priors and compare them with real ones
+uv run just recovery    # fit M1 to simulated seasons and check it recovers the known ratings
+uv run just ppc         # replay this season's matches from the fitted M1 and compare with reality
+uv run just crosscheck  # fit M1 in PyMC too and check both give the same posterior (not in CI)
 ```
 
 Forecasts use 10,000 simulated seasons and a fixed random seed, so the same data always gives the same output. Both commands take `--simulations` and `--seed`.

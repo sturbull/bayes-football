@@ -1,5 +1,6 @@
 """Forecast a season's final table and shape the results for `outputs/`."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
@@ -7,7 +8,7 @@ import numpy as np
 import polars as pl
 from numpy.typing import NDArray
 
-from bayes_football.models import MatchModel
+from bayes_football.models import MatchModel, m1
 from bayes_football.models.m0 import EqualStrength
 from bayes_football.simulate import (
     SeasonState,
@@ -16,6 +17,36 @@ from bayes_football.simulate import (
     simulate_positions,
     zone_probabilities,
 )
+
+# Fits a model to a season state (the matches played so far), given a seed for any sampling.
+ModelFitter = Callable[[SeasonState, int], MatchModel]
+
+
+def fit_m0(state: SeasonState, seed: int) -> MatchModel:
+    """M0 fitted to the matches played so far (it needs no seed)."""
+    return EqualStrength.fit(state.played_home_goals, state.played_away_goals)
+
+
+def m1_fitter(name: str, priors: m1.Priors) -> ModelFitter:
+    """A fitter for M1 with these priors; each fit must pass the diagnostics gate."""
+
+    def fit(state: SeasonState, seed: int) -> MatchModel:
+        draws, _ = m1.fit(
+            len(state.clubs),
+            state.played_home,
+            state.played_away,
+            state.played_home_goals,
+            state.played_away_goals,
+            priors,
+            seed,
+        )
+        return m1.PoissonRatings(draws, name)
+
+    return fit
+
+
+# The models forecasting the current season.
+LIVE_MODELS: tuple[ModelFitter, ...] = (fit_m0, m1_fitter("m1", m1.PRIORS))
 
 
 @dataclass(frozen=True)
@@ -82,32 +113,35 @@ def forecast_state(
     )
 
 
+def current_state(
+    season: str, matches: pl.DataFrame, fixtures: pl.DataFrame, deductions: pl.DataFrame
+) -> SeasonState:
+    """`season` as it stands after its last played match."""
+    played = matches.filter(pl.col("season") == season)
+    as_of = played["match_date"].max()
+    if not isinstance(as_of, date):
+        raise ValueError(f"No matches played in {season} yet, so there is nothing to fit")
+    return build_state(
+        season, as_of, played, fixtures.filter(pl.col("season") == season), deductions
+    )
+
+
 def current_forecast(
-    season: str,
-    matches: pl.DataFrame,
-    fixtures: pl.DataFrame,
-    deductions: pl.DataFrame,
+    state: SeasonState,
+    fitter: ModelFitter,
     zones: pl.DataFrame,
     n_simulations: int,
     seed: int,
 ) -> Forecast:
-    """Forecast `season` with M0 from its played matches and remaining fixtures.
+    """Fit a model to the season so far and forecast the final table.
 
-    The forecast is dated to the last played match and the simulations use a fixed seed, so
-    rerunning it on the same data gives the same output.
+    The forecast is dated to the last played match, and the fit and simulations use a fixed
+    seed, so rerunning it on the same data gives the same output.
     """
-    played = matches.filter(pl.col("season") == season)
-    as_of = played["match_date"].max()
-    if not isinstance(as_of, date):
-        raise ValueError(f"No matches played in {season} yet, so M0 has nothing to fit")
-    state = build_state(
-        season, as_of, played, fixtures.filter(pl.col("season") == season), deductions
-    )
-    model = EqualStrength.fit(state.played_home_goals, state.played_away_goals)
     return forecast_state(
         state,
-        model,
-        zones.filter(pl.col("season") == season),
+        fitter(state, seed),
+        zones.filter(pl.col("season") == state.season),
         n_simulations,
         np.random.default_rng(seed),
     )

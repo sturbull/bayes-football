@@ -44,9 +44,25 @@ simulate:
 backtest:
     uv run python -m bayes_football backtest
 
+# Fit M1 to the current season (diagnostics gate enforced) and write outputs/latest/
+fit:
+    uv run python -m bayes_football fit
+
+# Posterior predictive checks of M1 on the current season; writes outputs/checks/
+ppc:
+    uv run python -m bayes_football ppc
+
+# Fit M1 in Stan and PyMC and check they agree (dev only; not run in CI)
+crosscheck:
+    uv run python -m bayes_football crosscheck
+
 # Simulate seasons from M1's candidate priors and compare them with real seasons
 prior-check:
     uv run python -m bayes_football prior-check
+
+# Check M1 recovers known parameters from simulated seasons and write outputs/recovery/
+recovery:
+    uv run python -m bayes_football recovery
 
 # Ingest, then transform
 pipeline: ingest transform

@@ -1,6 +1,6 @@
 """Backtest: forecast past seasons from fixed points, as if the rest were still to play.
 
-At each cut-off, results after it are hidden. The model is fitted to the results before it and
+At each cut-off, results after it are hidden. Each model is fitted to the results before it and
 forecasts two things, each scored against what happened:
 
 - the final table, scored with RPS over positions per club and a Brier score per zone;
@@ -8,6 +8,7 @@ forecasts two things, each scored against what happened:
   market-average closing odds on the same matches.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -16,9 +17,8 @@ import polars as pl
 from numpy.typing import NDArray
 
 from bayes_football.config import Season
-from bayes_football.forecast import forecast_state
-from bayes_football.models import OUTCOMES
-from bayes_football.models.m0 import EqualStrength
+from bayes_football.forecast import ModelFitter, fit_m0, forecast_state, m1_fitter
+from bayes_football.models import OUTCOMES, m1
 from bayes_football.scoring import (
     brier_score,
     calibration_table,
@@ -41,6 +41,13 @@ SCORE_SCHEMA = {
     "value": pl.Float64,
     "n": pl.Int64,
 }
+
+
+# Every model the backtest compares: M0 and M1 with each prior option.
+MODELS: tuple[ModelFitter, ...] = (
+    fit_m0,
+    *(m1_fitter(f"m1_{name}", priors) for name, priors in m1.PRIOR_OPTIONS.items()),
+)
 
 
 @dataclass(frozen=True)
@@ -126,13 +133,15 @@ def backtest_season(
     zones: pl.DataFrame,
     n_simulations: int,
     seed: int,
+    models: Sequence[ModelFitter],
     cutoffs: tuple[int, ...] = CUTOFF_MATCHDAYS,
     matches_per_matchday: int = MATCHES_PER_MATCHDAY,
 ) -> BacktestResults:
-    """Backtest M0 on one completed season.
+    """Backtest each of `models` on one completed season.
 
-    Each cut-off's simulations use their own random stream, seeded from `seed`, the season and
-    the cut-off, so any one cut-off can be rerun alone and give the same numbers.
+    Each model's simulations at a cut-off use their own random stream, seeded from `seed`, the
+    season and the cut-off, so any one cut-off can be rerun alone and give the same numbers.
+    The same seeds also seed any sampling a model does when it's fitted.
     """
     season_matches = matches.filter(pl.col("season") == season).sort("match_date", "match_id")
     season_zones = zones.filter(pl.col("season") == season)
@@ -156,35 +165,57 @@ def backtest_season(
         played = season_matches.filter(pl.col("match_date") <= cutoff_date)
         hidden = season_matches.filter(pl.col("match_date") > cutoff_date)
         state = build_state(season, cutoff_date, played, hidden, deductions)
-        model = EqualStrength.fit(state.played_home_goals, state.played_away_goals)
-        rng = np.random.default_rng([seed, start_year, cutoff])
-        forecast = forecast_state(state, model, season_zones, n_simulations, rng)
         labels = [
             pl.lit(season).alias("season"),
             pl.lit(cutoff, dtype=pl.Int64).alias("cutoff_matchday"),
         ]
-
-        table_rps = ranked_probability_score(forecast.probabilities, actual - 1)
-        zone_brier = brier_score(zone_probabilities(forecast.probabilities, season_zones), in_zone)
-        position_frames.append(
-            forecast.positions.drop("season", "as_of")
-            .with_columns(labels)
-            .join(pl.DataFrame({"team_id": state.clubs, "actual_position": actual}), on="team_id")
-        )
-        zone_frames.append(
-            forecast.zones.drop("season", "as_of").with_columns(
-                *labels,
-                pl.Series("occurred", in_zone.ravel()),
-                pl.Series("brier", zone_brier.ravel()),
+        fit_seed = int(np.random.default_rng([seed, start_year, cutoff]).integers(2**31))
+        fitted = [fitter(state, fit_seed) for fitter in models]
+        for model in fitted:
+            rng = np.random.default_rng([seed, start_year, cutoff])
+            forecast = forecast_state(state, model, season_zones, n_simulations, rng)
+            table_rps = ranked_probability_score(forecast.probabilities, actual - 1)
+            zone_brier = brier_score(
+                zone_probabilities(forecast.probabilities, season_zones), in_zone
             )
-        )
-        score_rows.append(
-            (model.name, season, cutoff, "table_rps", None, float(table_rps.mean()), table_rps.size)
-        )
-        for zone, brier in zip(season_zones["zone"], zone_brier.T, strict=True):
+            position_frames.append(
+                forecast.positions.drop("season", "as_of")
+                .with_columns(labels)
+                .join(
+                    pl.DataFrame({"team_id": state.clubs, "actual_position": actual}),
+                    on="team_id",
+                )
+            )
+            zone_frames.append(
+                forecast.zones.drop("season", "as_of").with_columns(
+                    *labels,
+                    pl.Series("occurred", in_zone.ravel()),
+                    pl.Series("brier", zone_brier.ravel()),
+                )
+            )
             score_rows.append(
-                (model.name, season, cutoff, "zone_brier", zone, float(brier.mean()), brier.size)
+                (
+                    model.name,
+                    season,
+                    cutoff,
+                    "table_rps",
+                    None,
+                    float(table_rps.mean()),
+                    table_rps.size,
+                )
             )
+            for zone, brier in zip(season_zones["zone"], zone_brier.T, strict=True):
+                score_rows.append(
+                    (
+                        model.name,
+                        season,
+                        cutoff,
+                        "zone_brier",
+                        zone,
+                        float(brier.mean()),
+                        brier.size,
+                    )
+                )
 
         next_date = dates[i + 1] if i + 1 < len(dates) else date.max
         window = (
@@ -196,15 +227,12 @@ def backtest_season(
             window["home_goals"].to_numpy().astype(np.int64),
             window["away_goals"].to_numpy().astype(np.int64),
         )
-        forecasts = {
-            model.name: model.outcome_probabilities(
-                _club_indices(state, window["home_team_id"]),
-                _club_indices(state, window["away_team_id"]),
-            ),
-            ODDS_MODEL: window.select(
-                "closing_prob_home", "closing_prob_draw", "closing_prob_away"
-            ).to_numpy(),
-        }
+        home = _club_indices(state, window["home_team_id"])
+        away = _club_indices(state, window["away_team_id"])
+        forecasts = {model.name: model.outcome_probabilities(home, away) for model in fitted}
+        forecasts[ODDS_MODEL] = window.select(
+            "closing_prob_home", "closing_prob_draw", "closing_prob_away"
+        ).to_numpy()
         for name, probabilities in forecasts.items():
             rows = _match_rows(name, window, probabilities, outcomes)
             match_frames.append(rows)
@@ -256,10 +284,11 @@ def run_backtest(
     zones: pl.DataFrame,
     n_simulations: int,
     seed: int,
+    models: Sequence[ModelFitter] = MODELS,
 ) -> BacktestResults:
-    """Backtest M0 on each completed season and combine the forecasts and scores."""
+    """Backtest `models` on each completed season and combine the forecasts and scores."""
     by_season = [
-        backtest_season(season, matches, odds, deductions, zones, n_simulations, seed)
+        backtest_season(season, matches, odds, deductions, zones, n_simulations, seed, models)
         for season in seasons
     ]
     match_forecasts = pl.concat(result.match_forecasts for result in by_season)
@@ -269,4 +298,22 @@ def run_backtest(
         zone_forecasts=pl.concat(result.zone_forecasts for result in by_season),
         scores=pl.concat(result.scores for result in by_season),
         calibration=match_calibration(match_forecasts),
+    )
+
+
+def choose_model(
+    match_forecasts: pl.DataFrame, candidates: Sequence[str], seasons: Sequence[str]
+) -> pl.DataFrame:
+    """Mean match log loss of each candidate over `seasons`, every match counted equally.
+
+    One row per candidate, best (lowest) first, with `chosen` true for the best.
+    """
+    return (
+        match_forecasts.filter(
+            pl.col("model").is_in(list(candidates)), pl.col("season").is_in(list(seasons))
+        )
+        .group_by("model")
+        .agg(pl.col("log_loss").mean().alias("match_log_loss"), pl.len().alias("n"))
+        .sort("match_log_loss", "model")
+        .with_columns(chosen=pl.int_range(pl.len()) == 0)
     )
