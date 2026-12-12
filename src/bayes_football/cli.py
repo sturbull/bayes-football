@@ -12,12 +12,13 @@ from importlib.metadata import version
 from typing import Annotated
 
 import cmdstanpy
+import duckdb
 import numpy as np
 import polars as pl
 import typer
 
 from bayes_football import warehouse
-from bayes_football.backtest import run_backtest
+from bayes_football.backtest import ODDS_MODEL, choose_model, run_backtest
 from bayes_football.config import (
     BACKTEST_DIR,
     CHECKS_DIR,
@@ -29,21 +30,13 @@ from bayes_football.config import (
     WAREHOUSE_PATH,
 )
 from bayes_football.docs_check import find_gaps
-from bayes_football.forecast import current_forecast, current_state
+from bayes_football.forecast import LIVE_MODELS, current_forecast, current_state
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
 from bayes_football.models import m1
 from bayes_football.posterior_predictive import check as posterior_check
-from bayes_football.prior_predictive import (
-    CANDIDATE_PRIORS,
-    N_CLUBS,
-    compare,
-    real_seasons,
-    season_metrics,
-    simulate_seasons,
-)
 from bayes_football.recovery import coverage_summary, recover
-from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS
+from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS, SeasonState
 
 app = typer.Typer(no_args_is_help=True, help="Forecast the final EFL Championship table.")
 
@@ -140,31 +133,56 @@ Seed = Annotated[
 ]
 
 
-@app.command()
-def simulate(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAULT_SEED) -> None:
-    """Forecast the current season's final table with M0 and write it to outputs/latest/."""
-    con = warehouse.connect()
-    forecast = current_forecast(
+def _current_state(con: duckdb.DuckDBPyConnection) -> SeasonState:
+    """The current season as it stands after its last played match."""
+    return current_state(
         CURRENT_SEASON.label,
         warehouse.played_matches(con),
         warehouse.remaining_fixtures(con),
         warehouse.points_deductions(con),
-        warehouse.season_zones(con),
-        simulations,
+    )
+
+
+def _m1_fit(state: SeasonState, seed: int) -> tuple[m1.Draws, m1.Diagnostics]:
+    """M1 with its chosen priors, fitted to the season so far (diagnostics gate enforced)."""
+    return m1.fit(
+        len(state.clubs),
+        state.played_home,
+        state.played_away,
+        state.played_home_goals,
+        state.played_away_goals,
+        m1.PRIORS,
         seed,
     )
+
+
+@app.command()
+def simulate(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAULT_SEED) -> None:
+    """Forecast the current season's final table with M0 and M1; write outputs/latest/."""
+    con = warehouse.connect()
+    state = _current_state(con)
+    zones = warehouse.season_zones(con)
+    forecasts = [
+        current_forecast(state, fitter, zones, simulations, seed) for fitter in LIVE_MODELS
+    ]
     LATEST_DIR.mkdir(parents=True, exist_ok=True)
-    forecast.positions.write_parquet(LATEST_DIR / "positions.parquet")
-    forecast.zones.write_parquet(LATEST_DIR / "zones.parquet")
+    pl.concat(f.positions for f in forecasts).write_parquet(LATEST_DIR / "positions.parquet")
+    pl.concat(f.zones for f in forecasts).write_parquet(LATEST_DIR / "zones.parquet")
     typer.echo(f"Forecast for {CURRENT_SEASON.label} written to {LATEST_DIR}")
 
 
 @app.command()
 def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAULT_SEED) -> None:
-    """Backtest M0 and closing odds on completed seasons and write to outputs/backtest/."""
+    """Backtest M0, M1 and closing odds on completed seasons and write to outputs/backtest/.
+
+    M1's prior scale is chosen by match log loss on every completed season but the last,
+    which is held out to score the chosen model on a season that played no part in choosing.
+    """
     con = warehouse.connect()
+    seasons = tuple(season.label for season in HISTORY_SEASONS)
+    selection_seasons, holdout = seasons[:-1], seasons[-1]
     results = run_backtest(
-        tuple(season.label for season in HISTORY_SEASONS),
+        seasons,
         warehouse.played_matches(con),
         warehouse.closing_probabilities(con),
         warehouse.points_deductions(con),
@@ -172,127 +190,103 @@ def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAUL
         simulations,
         seed,
     )
+    selection = choose_model(
+        results.match_forecasts,
+        [f"m1_{name}" for name in m1.PRIOR_OPTIONS],
+        selection_seasons,
+    )
+    chosen = selection.filter("chosen")["model"].item()
     BACKTEST_DIR.mkdir(parents=True, exist_ok=True)
     for name, frame in vars(results).items():
         frame.write_parquet(BACKTEST_DIR / f"{name}.parquet")
-    summary = (
-        results.scores.filter(pl.col("zone").is_null())
-        .group_by("metric", "model")
-        .agg(pl.col("value").mean())
-        .sort("metric", "model")
+    selection.with_columns(seasons=pl.lit(", ".join(selection_seasons))).write_parquet(
+        BACKTEST_DIR / "model_selection.parquet"
     )
-    for metric, model, value in summary.iter_rows():
-        typer.echo(f"{metric:<16} {model:<14} {value:.4f}")
-    typer.echo(f"Backtest written to {BACKTEST_DIR}")
 
+    def summary(scores: pl.DataFrame) -> pl.DataFrame:
+        """Mean of each score per model, with every match or table forecast weighted by n."""
+        return (
+            scores.filter(pl.col("zone").is_null())
+            .group_by("metric", "model")
+            .agg(((pl.col("value") * pl.col("n")).sum() / pl.col("n").sum()).alias("value"))
+            .pivot(on="metric", index="model", values="value")
+            .sort("model")
+        )
 
-@app.command("prior-check")
-def prior_check(seed: Seed = DEFAULT_SEED) -> None:
-    """Compare M1's candidate priors with real seasons by simulating seasons from each."""
-    rng = np.random.default_rng(seed)
-    empty = np.zeros(0, dtype=np.int64)
-    prior_metrics = {}
-    for name, priors in CANDIDATE_PRIORS.items():
-        # With no matches the posterior is the prior, so this samples from the prior.
-        data = m1.stan_data(N_CLUBS, empty, empty, empty, empty, priors)
-        draws, _ = m1.sample(data, chains=4, warmup=1000, draws_per_chain=1000, seed=seed)
-        prior_metrics[name] = season_metrics(simulate_seasons(draws, rng))
-    played = warehouse.played_matches(warehouse.connect())
-    real = season_metrics(real_seasons(played, tuple(s.label for s in HISTORY_SEASONS)))
-    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, fmt_str_lengths=40):
-        typer.echo(compare(prior_metrics, real))
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=4):
+        typer.echo(f"All seasons, {seasons[0]} to {seasons[-1]}:")
+        typer.echo(summary(results.scores))
+        typer.echo(
+            f"Choosing M1's prior scale on {selection_seasons[0]} to {selection_seasons[-1]}:"
+        )
+        typer.echo(selection)
+        typer.echo(f"Held-out season {holdout}:")
+        typer.echo(
+            summary(
+                results.scores.filter(
+                    pl.col("season") == holdout,
+                    pl.col("model").is_in(["m0", chosen, ODDS_MODEL]),
+                )
+            )
+        )
+    typer.echo(f"Chosen: {chosen}. Backtest written to {BACKTEST_DIR}")
 
 
 @app.command()
 def fit(seed: Seed = DEFAULT_SEED) -> None:
-    """Fit M1 to the current season with each prior option and write outputs/latest/.
+    """Fit M1 to the current season and write its ratings and diagnostics to outputs/latest/.
 
-    Every fit must pass the diagnostics gate. If any fails, nothing is written, so the
-    previous outputs stay in place, and the command exits with an error.
+    The fit must pass the diagnostics gate. If it fails, nothing is written, so the previous
+    outputs stay in place, and the command exits with an error.
     """
-    con = warehouse.connect()
-    state = current_state(
-        CURRENT_SEASON.label,
-        warehouse.played_matches(con),
-        warehouse.remaining_fixtures(con),
-        warehouse.points_deductions(con),
-    )
-    ratings = []
-    diagnostics = []
-    for name, priors in m1.PRIOR_OPTIONS.items():
-        draws, checks = m1.fit(
-            len(state.clubs),
-            state.played_home,
-            state.played_away,
-            state.played_home_goals,
-            state.played_away_goals,
-            priors,
-            seed,
-        )
-        labels = {"model": "m1", "priors": name, "season": state.season, "as_of": state.as_of}
-        ratings.append(
-            m1.summarise(draws, state.clubs).with_columns(
-                **{k: pl.lit(v) for k, v in labels.items()}
-            )
-        )
-        diagnostics.append(labels | asdict(checks))
+    state = _current_state(warehouse.connect())
+    draws, checks = _m1_fit(state, seed)
+    labels = {
+        "model": "m1",
+        "priors": m1.PRIORS_NAME,
+        "season": state.season,
+        "as_of": state.as_of,
+    }
     LATEST_DIR.mkdir(parents=True, exist_ok=True)
-    pl.concat(ratings).write_parquet(LATEST_DIR / "m1_ratings.parquet")
-    pl.DataFrame(diagnostics).write_parquet(LATEST_DIR / "m1_diagnostics.parquet")
-    for row in diagnostics:
-        typer.echo(
-            f"{row['priors']:<12} R-hat {row['max_rhat']:.4f}  ESS bulk {row['min_ess_bulk']:.0f}"
-            f"  tail {row['min_ess_tail']:.0f}  divergences {row['divergences']}"
-        )
+    m1.summarise(draws, state.clubs).with_columns(
+        **{key: pl.lit(value) for key, value in labels.items()}
+    ).write_parquet(LATEST_DIR / "m1_ratings.parquet")
+    pl.DataFrame([labels | asdict(checks)]).write_parquet(LATEST_DIR / "m1_diagnostics.parquet")
+    typer.echo(
+        f"R-hat {checks.max_rhat:.4f}  ESS bulk {checks.min_ess_bulk:.0f}  "
+        f"tail {checks.min_ess_tail:.0f}  divergences {checks.divergences}"
+    )
     typer.echo(f"M1 fitted to {state.played_home.size} matches; written to {LATEST_DIR}")
 
 
 @app.command()
 def ppc(seed: Seed = DEFAULT_SEED) -> None:
     """Posterior predictive checks of M1 on the current season; writes outputs/checks/."""
-    con = warehouse.connect()
-    state = current_state(
-        CURRENT_SEASON.label,
-        warehouse.played_matches(con),
-        warehouse.remaining_fixtures(con),
-        warehouse.points_deductions(con),
+    state = _current_state(warehouse.connect())
+    draws, _ = _m1_fit(state, seed)
+    labels = {
+        "model": "m1",
+        "priors": m1.PRIORS_NAME,
+        "season": state.season,
+        "as_of": state.as_of,
+    }
+    results = posterior_check(draws, state, np.random.default_rng(seed)).with_columns(
+        **{key: pl.lit(value) for key, value in labels.items()}
     )
-    rng = np.random.default_rng(seed)
-    checks = []
-    for name, priors in m1.PRIOR_OPTIONS.items():
-        draws, _ = m1.fit(
-            len(state.clubs),
-            state.played_home,
-            state.played_away,
-            state.played_home_goals,
-            state.played_away_goals,
-            priors,
-            seed,
-        )
-        labels = {"model": "m1", "priors": name, "season": state.season, "as_of": state.as_of}
-        checks.append(
-            posterior_check(draws, state, rng).with_columns(
-                **{key: pl.lit(value) for key, value in labels.items()}
-            )
-        )
-    results = pl.concat(checks)
     CHECKS_DIR.mkdir(parents=True, exist_ok=True)
     results.write_parquet(CHECKS_DIR / "m1_ppc.parquet")
     columns = ["statistic", "observed", "replicated_q05", "replicated_median", "replicated_q95"]
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=2):
-        for name in m1.PRIOR_OPTIONS:
-            fit_checks = results.filter(pl.col("priors") == name)
-            typer.echo(f"Priors {name}")
-            typer.echo(
-                fit_checks.filter(pl.col("group") != "club").select(
-                    "group", *columns, "percentile", "flagged"
-                )
+        typer.echo(
+            results.filter(pl.col("group") != "club").select(
+                "group", *columns, "percentile", "flagged"
             )
-            clubs = fit_checks.filter(pl.col("group") == "club")
-            flagged = clubs.filter("flagged")
-            typer.echo(f"Club totals flagged: {flagged.height} of {clubs.height}")
-            if flagged.height:
-                typer.echo(flagged.select("team_id", *columns, "percentile"))
+        )
+        clubs = results.filter(pl.col("group") == "club")
+        flagged = clubs.filter("flagged")
+        typer.echo(f"Club totals flagged: {flagged.height} of {clubs.height}")
+        if flagged.height:
+            typer.echo(flagged.select("team_id", *columns, "percentile"))
     typer.echo(f"Checks written to {CHECKS_DIR}")
 
 
@@ -302,13 +296,7 @@ def crosscheck(seed: Seed = DEFAULT_SEED) -> None:
     # PyMC is a development dependency, so it's imported only when this command runs.
     from bayes_football.models import crosscheck as pymc_check
 
-    con = warehouse.connect()
-    state = current_state(
-        CURRENT_SEASON.label,
-        warehouse.played_matches(con),
-        warehouse.remaining_fixtures(con),
-        warehouse.points_deductions(con),
-    )
+    state = _current_state(warehouse.connect())
     match_data = (
         len(state.clubs),
         state.played_home,
@@ -316,42 +304,31 @@ def crosscheck(seed: Seed = DEFAULT_SEED) -> None:
         state.played_home_goals,
         state.played_away_goals,
     )
-    comparisons = []
-    for name, priors in m1.PRIOR_OPTIONS.items():
-        _, stan_fit = m1.sample(
-            m1.stan_data(*match_data, priors),
-            chains=m1.CHAINS,
-            warmup=m1.WARMUP,
-            draws_per_chain=m1.DRAWS_PER_CHAIN,
-            seed=seed,
-        )
-        if not m1.diagnose(stan_fit).passed:
-            raise m1.DiagnosticsError(f"Stan fit with {name} failed the diagnostics gate")
-        pymc_posterior = pymc_check.sample(pymc_check.build_model(*match_data, priors), seed)
-        comparison = pymc_check.compare(stan_fit, pymc_posterior)
-        comparisons.append(
-            comparison.with_columns(priors=pl.lit(name), season=pl.lit(state.season))
-        )
-        mean_gap = np.abs(comparison["mean_z"].to_numpy()).max()
-        sd_gap = np.abs(comparison["sd_z"].to_numpy()).max()
-        typer.echo(
-            f"{name:<12} largest gap in means {mean_gap:.2f} SE, in sds {sd_gap:.2f} SE; "
-            f"{comparison['agrees'].sum()} of {comparison.height} parameters agree"
-        )
-    results = pl.concat(comparisons)
+    _, stan_fit = m1.sample(
+        m1.stan_data(*match_data, m1.PRIORS),
+        chains=m1.CHAINS,
+        warmup=m1.WARMUP,
+        draws_per_chain=m1.DRAWS_PER_CHAIN,
+        seed=seed,
+    )
+    if not m1.diagnose(stan_fit).passed:
+        raise m1.DiagnosticsError("The Stan fit failed the diagnostics gate")
+    pymc_posterior = pymc_check.sample(pymc_check.build_model(*match_data, m1.PRIORS), seed)
+    results = pymc_check.compare(stan_fit, pymc_posterior).with_columns(
+        priors=pl.lit(m1.PRIORS_NAME), season=pl.lit(state.season)
+    )
     CHECKS_DIR.mkdir(parents=True, exist_ok=True)
     results.write_parquet(CHECKS_DIR / "m1_crosscheck.parquet")
+    mean_gap = np.abs(results["mean_z"].to_numpy()).max()
+    sd_gap = np.abs(results["sd_z"].to_numpy()).max()
+    typer.echo(
+        f"Largest gap in means {mean_gap:.2f} SE, in sds {sd_gap:.2f} SE; "
+        f"{results['agrees'].sum()} of {results.height} parameters agree"
+    )
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=3):
         typer.echo(
             results.filter(pl.col("parameter").is_in(["intercept", "home"])).select(
-                "priors",
-                "parameter",
-                "stan_mean",
-                "pymc_mean",
-                "mean_z",
-                "stan_sd",
-                "pymc_sd",
-                "sd_z",
+                "parameter", "stan_mean", "pymc_mean", "mean_z", "stan_sd", "pymc_sd", "sd_z"
             )
         )
     if not results["agrees"].all():

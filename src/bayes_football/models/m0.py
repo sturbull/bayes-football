@@ -12,16 +12,7 @@ from typing import Self
 import numpy as np
 from numpy.typing import NDArray
 
-# Scorelines up to this many goals per side are summed when turning goal rates into outcome
-# probabilities. The chance of more is below 1e-12 at Championship scoring rates.
-_MAX_GOALS = 20
-
-
-def _poisson_pmf(rate: float) -> NDArray[np.float64]:
-    """Probabilities of 0 to _MAX_GOALS goals for a Poisson distribution with this mean."""
-    goals = np.arange(_MAX_GOALS + 1)
-    log_factorial = np.concatenate(([0.0], np.cumsum(np.log(goals[1:]))))
-    return np.asarray(np.exp(goals * np.log(rate) - rate - log_factorial), dtype=np.float64)
+from bayes_football.models.poisson import outcome_probabilities
 
 
 @dataclass(frozen=True)
@@ -43,12 +34,7 @@ class EqualStrength:
         self, home: NDArray[np.int64], away: NDArray[np.int64]
     ) -> NDArray[np.float64]:
         """Home win, draw and away win probabilities, identical for every fixture."""
-        scorelines = np.outer(_poisson_pmf(self.home_rate), _poisson_pmf(self.away_rate))
-        # Rows are home goals and columns away goals, so the lower triangle is home wins.
-        outcome = np.array(
-            [np.tril(scorelines, -1).sum(), np.trace(scorelines), np.triu(scorelines, 1).sum()]
-        )
-        outcome /= outcome.sum()
+        outcome = outcome_probabilities(np.array(self.home_rate), np.array(self.away_rate))
         return np.tile(outcome, (home.size, 1))
 
     def sample_goals(

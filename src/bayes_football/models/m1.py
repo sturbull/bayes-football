@@ -14,6 +14,7 @@ import polars as pl
 from numpy.typing import NDArray
 
 from bayes_football.config import STAN_DIR
+from bayes_football.models.poisson import outcome_probabilities
 
 STAN_FILE = STAN_DIR / "m1_poisson.stan"
 
@@ -25,6 +26,10 @@ FloatArray = NDArray[np.float64]
 # sampler reported no divergent transitions.
 MAX_RHAT = 1.01
 MIN_ESS = 400
+
+# Posterior draws handled at once when computing outcome probabilities, which need a
+# scoreline grid per draw and fixture; this keeps memory to tens of megabytes.
+_DRAW_CHUNK = 500
 
 # Sampler settings for real fits: 4 chains of 2,500 draws after 1,000 warm-up iterations
 # each, giving 10,000 draws: one per simulated season.
@@ -55,6 +60,10 @@ PRIOR_OPTIONS = {
     "spread_0.25": Priors(0.0, 0.5, 0.2, 0.2, 0.25, 0.25),
     "spread_0.5": Priors(0.0, 0.5, 0.2, 0.2, 0.5, 0.5),
 }
+# Chosen by the Phase 3 backtest (12 Dec 2026): lower match log loss on 2021-22 to 2024-25,
+# mostly from forecasting better before matchday 20. Live fits use these priors.
+PRIORS_NAME = "spread_0.25"
+PRIORS = PRIOR_OPTIONS[PRIORS_NAME]
 
 
 @dataclass(frozen=True)
@@ -226,3 +235,42 @@ def summarise(draws: Draws, clubs: tuple[str, ...]) -> pl.DataFrame:
         },
         schema_overrides={"team_id": pl.String},
     )
+
+
+@dataclass(frozen=True)
+class PoissonRatings:
+    """A fitted M1 as a match model (see `bayes_football.models.MatchModel`).
+
+    Forecasts carry the posterior uncertainty: outcome probabilities average over every
+    draw, and simulated season s uses draw s, so each simulated season has its own
+    plausible set of club ratings.
+    """
+
+    draws: Draws
+    name: str
+
+    def outcome_probabilities(self, home: IntArray, away: IntArray) -> FloatArray:
+        """Home win, draw and away win probabilities, averaged over the posterior draws."""
+        home_log_rate, away_log_rate = self.draws.log_rates(home, away)
+        total = np.zeros((home.size, 3))
+        for start in range(0, self.draws.n_draws, _DRAW_CHUNK):
+            rows = slice(start, start + _DRAW_CHUNK)
+            total += outcome_probabilities(
+                np.exp(home_log_rate[rows]), np.exp(away_log_rate[rows])
+            ).sum(axis=0)
+        probabilities: FloatArray = total / self.draws.n_draws
+        return probabilities
+
+    def sample_goals(
+        self, home: IntArray, away: IntArray, n_simulations: int, rng: np.random.Generator
+    ) -> tuple[IntArray, IntArray]:
+        """Poisson goals for each fixture, using posterior draw s for simulated season s.
+
+        With more simulations than draws, the draws are reused in order.
+        """
+        draw = np.arange(n_simulations) % self.draws.n_draws
+        home_log_rate, away_log_rate = self.draws.log_rates(home, away)
+        return (
+            rng.poisson(np.exp(home_log_rate[draw])).astype(np.int64),
+            rng.poisson(np.exp(away_log_rate[draw])).astype(np.int64),
+        )

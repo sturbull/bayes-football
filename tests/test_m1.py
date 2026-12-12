@@ -8,10 +8,12 @@ from bayes_football.models.m1 import (
     Diagnostics,
     DiagnosticsError,
     Draws,
+    PoissonRatings,
     Priors,
     stan_data,
     summarise,
 )
+from bayes_football.models.poisson import outcome_probabilities as poisson_outcomes
 
 PRIORS = Priors(0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
 
@@ -90,3 +92,32 @@ def test_fit_enforces_the_diagnostics_gate(monkeypatch: pytest.MonkeyPatch, pass
     else:
         with pytest.raises(DiagnosticsError, match="diagnostics gate"):
             m1.fit(2, empty, empty, empty, empty, PRIORS, seed=1)
+
+
+def test_poisson_ratings_average_outcomes_over_draws() -> None:
+    # Draw 1 makes club 0 much stronger, draw 2 makes the clubs equal.
+    draws = Draws(
+        intercept=np.zeros(2),
+        home=np.zeros(2),
+        attack=np.array([[1.0, -1.0], [0.0, 0.0]]),
+        defence=np.zeros((2, 2)),
+    )
+    model = PoissonRatings(draws, "m1_test")
+    home, away = np.array([0]), np.array([1])
+    strong = poisson_outcomes(np.array(np.e), np.array(1 / np.e))
+    equal = poisson_outcomes(np.array(1.0), np.array(1.0))
+    assert model.outcome_probabilities(home, away)[0] == pytest.approx((strong + equal) / 2)
+
+
+def test_poisson_ratings_simulate_season_s_from_draw_s() -> None:
+    # Draw 0 scores almost nothing and draw 1 scores a lot, so the rows show which was used.
+    draws = Draws(np.array([-20.0, 3.0]), np.zeros(2), np.zeros((2, 2)), np.zeros((2, 2)))
+    model = PoissonRatings(draws, "m1_test")
+    home_goals, away_goals = model.sample_goals(
+        np.array([0, 1]), np.array([1, 0]), 4, np.random.default_rng(0)
+    )
+    assert home_goals.shape == (4, 2)
+    assert (home_goals[[0, 2]] == 0).all()
+    assert (home_goals[[1, 3]] > 5).all()
+    assert (away_goals[[0, 2]] == 0).all()
+    assert (away_goals[[1, 3]] > 5).all()
