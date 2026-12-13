@@ -84,6 +84,13 @@ class Draws:
         """How many draws there are."""
         return int(self.intercept.size)
 
+    def every(self, step: int) -> "Draws":
+        """Every `step`-th draw. Chains are stored one after another, so this keeps draws
+        from every chain."""
+        return Draws(
+            self.intercept[::step], self.home[::step], self.attack[::step], self.defence[::step]
+        )
+
     def log_rates(self, home: IntArray, away: IntArray) -> tuple[FloatArray, FloatArray]:
         """Log scoring rates of the home and away sides in each fixture, for every draw.
 

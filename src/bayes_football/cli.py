@@ -34,6 +34,12 @@ from bayes_football.forecast import LIVE_MODELS, current_forecast, current_state
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
 from bayes_football.models import m1
+from bayes_football.posterior_predictive import (
+    Replicates,
+    club_rows,
+    match_rows,
+    replicate,
+)
 from bayes_football.posterior_predictive import check as posterior_check
 from bayes_football.recovery import coverage_summary, recover
 from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS, SeasonState
@@ -287,6 +293,65 @@ def ppc(seed: Seed = DEFAULT_SEED) -> None:
         typer.echo(f"Club totals flagged: {flagged.height} of {clubs.height}")
         if flagged.height:
             typer.echo(flagged.select("team_id", *columns, "percentile"))
+    typer.echo(f"Checks written to {CHECKS_DIR}")
+
+
+@app.command("ppc-history")
+def ppc_history(seed: Seed = DEFAULT_SEED) -> None:
+    """Posterior predictive checks of M1 on each completed season, and on all of them pooled.
+
+    Each season gets its own M1 fit with the chosen priors. The pooled rows join replicate i
+    of every season into one replicate of all their matches. Every 5th posterior draw is
+    used (2,000 per season), which keeps memory down. Writes outputs/checks/.
+    """
+    con = warehouse.connect()
+    played = warehouse.played_matches(con)
+    fixtures = warehouse.remaining_fixtures(con)
+    deductions = warehouse.points_deductions(con)
+    frames = []
+    parts = []
+    for season in HISTORY_SEASONS:
+        state = current_state(season.label, played, fixtures, deductions)
+        draws, _ = _m1_fit(state, seed)
+        rng = np.random.default_rng([seed, season.start_year])
+        replicates = replicate(draws.every(5), state, rng)
+        parts.append(replicates)
+        rows = [
+            *match_rows(replicates),
+            *club_rows(state, replicates.rep_home, replicates.rep_away),
+        ]
+        frames.append(
+            pl.DataFrame(rows, schema_overrides={"team_id": pl.String}).with_columns(
+                season=pl.lit(season.label)
+            )
+        )
+    frames.append(
+        pl.DataFrame(match_rows(Replicates.concat(parts))).with_columns(
+            team_id=pl.lit(None, dtype=pl.String), season=pl.lit("pooled")
+        )
+    )
+    results = pl.concat(frames, how="diagonal").with_columns(
+        model=pl.lit("m1"), priors=pl.lit(m1.PRIORS_NAME)
+    )
+    CHECKS_DIR.mkdir(parents=True, exist_ok=True)
+    results.write_parquet(CHECKS_DIR / "m1_ppc_history.parquet")
+
+    matches = results.filter(pl.col("group") != "club")
+    percentiles = matches.pivot(on="season", index=["group", "statistic"], values="percentile")
+    pooled = matches.filter(pl.col("season") == "pooled").select(
+        "group",
+        "statistic",
+        pl.col("observed").alias("pooled_real"),
+        pl.col("replicated_median").alias("pooled_replicated"),
+    )
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=2):
+        typer.echo("Percentile of the real value among the replicates:")
+        typer.echo(pooled.join(percentiles, on=["group", "statistic"], maintain_order="left"))
+        typer.echo(
+            results.filter(pl.col("group") == "club")
+            .group_by("season", maintain_order=True)
+            .agg(pl.col("flagged").sum().alias("club_totals_flagged"), pl.len().alias("of"))
+        )
     typer.echo(f"Checks written to {CHECKS_DIR}")
 
 

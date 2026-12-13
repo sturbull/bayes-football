@@ -45,6 +45,7 @@ Checks on the M1 model itself:
 uv run just prior-check # simulate seasons from candidate priors and compare them with real ones
 uv run just recovery    # fit M1 to simulated seasons and check it recovers the known ratings
 uv run just ppc         # replay this season's matches from the fitted M1 and compare with reality
+uv run just ppc-history # the same check on each completed season, and on all of them pooled
 uv run just crosscheck  # fit M1 in PyMC too and check both give the same posterior (not in CI)
 ```
 
