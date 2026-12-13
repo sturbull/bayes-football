@@ -26,3 +26,4 @@ sample_checked/
 
 # Secrets (API keys)
 .env
+.vscode/settings.json
