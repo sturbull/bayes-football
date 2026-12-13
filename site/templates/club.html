@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ club.name }} · Championship forecast {{ season }}{% endblock %}
+{% block head %}
+<style>:root { --club: {{ club.colour }}; --club-band: {{ club.band }}; --club-band-text: {{ club.band_text }}; }</style>
+{% endblock %}
+{% block content %}
+<section class="band">
+  <div class="band-inner">
+    <div class="identity">
+      <span class="disc" aria-hidden="true">{{ club.code }}</span>
+      <div>
+        <div class="kicker">EFL Championship {{ season }}</div>
+        <h1 class="display">{{ club.name }}</h1>
+        <div class="standing">{{ summary.standing }}</div>
+      </div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="tile-label">Expected finish</div><div class="tile-value"><strong>{{ summary.expected }}</strong></div></div>
+      <div class="tile"><div class="tile-label">Play-offs or better</div><div class="tile-value"><strong>{{ summary.play_offs }}</strong></div></div>
+      <div class="tile"><div class="tile-label">Relegation</div><div class="tile-value"><strong>{{ summary.relegation }}</strong></div></div>
+    </div>
+  </div>
+</section>
+<div class="page">
+  <div class="columns">
+    <section class="wide">
+      <h2 class="section">Where {{ club.short }} could finish</h2>
+      <p class="note">Share of 10,000 simulated seasons ending in each position (M1).</p>
+      <div id="position-chart"></div>
+    </section>
+    <section class="narrow">
+      <div>
+        <h2 class="section">Ratings</h2>
+        <p class="note">M1 posterior mean and 90% interval. Grey ticks are the other clubs; the centre line is league average.</p>
+      </div>
+      <div id="ratings"></div>
+    </section>
+  </div>
+  <div class="columns">
+    <section class="half">
+      <h2 class="section">Results</h2>
+      <div id="results"></div>
+    </section>
+    <section class="half">
+      <h2 class="section">Fixtures</h2>
+      <div id="fixtures"></div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+  import { club } from "{{ root }}assets/js/site.js";
+  club("{{ club.id }}", "{{ root }}data/forecast.json", "{{ root }}data/clubs.json");
+</script>
+{% endblock %}

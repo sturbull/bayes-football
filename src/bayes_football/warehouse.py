@@ -70,6 +70,31 @@ def points_deductions(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     )
 
 
+def current_clubs(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    """This season's clubs with their names and main colour, from `marts.dim_teams`."""
+    return _query(
+        con,
+        """
+        select team_id, team_name, short_name, team_code, colour_primary
+        from marts.dim_teams
+        where is_current_season
+        order by team_id
+        """,
+    )
+
+
+def standings(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    """Each season's league table so far, deductions applied, from `marts.fct_standings`."""
+    return _query(
+        con,
+        """
+        select season, team_id, league_position, played, points, goal_difference
+        from marts.fct_standings
+        order by season, league_position
+        """,
+    )
+
+
 def season_zones(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     """Each season's table zones (promotion, play-offs, relegation), from `season_zones`."""
     return _query(

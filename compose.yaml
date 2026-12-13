@@ -10,6 +10,9 @@ services:
       - .:/workspace
       # Caches that outlive each container: uv downloads, pre-commit hook environments, mypy.
       - cache:/root/.cache
+    # Published only by `docker compose run --service-ports`, as `just site` does.
+    ports:
+      - "4200:4200"
     environment:
       # Passed through only when set on the host, as in CI. Locally the key comes from .env.
       - FOOTBALL_DATA_ORG_API_KEY

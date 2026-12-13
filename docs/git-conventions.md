@@ -36,9 +36,9 @@ Pick the type from the result, not the effort. A large rewrite that leaves behav
 - A correction to ingest code, SQL, model code or a seed (a wrong team mapping or points deduction, say) is `fix`.
 - A change to dbt data tests or pytest tests alone is `test`.
 - dbt descriptions and doc blocks, the README, `CLAUDE.md` and files under `docs/` are `docs`.
-- `uv.lock` and `pyproject.toml` dependency updates, the justfile, the pre-commit config and Quarto configuration are `build`.
+- `uv.lock` and `pyproject.toml` dependency updates, the justfile, the pre-commit config, the Dockerfile and `compose.yaml` are `build`.
 - Changes under `.github/workflows/` are `ci`.
-- Site theme, SCSS, CSS and layout template changes follow the visual rule above.
+- Changes to the site's CSS, Jinja2 templates and `site.js` drawing code follow the visual rule above.
 - Commit model outputs under `outputs/` with the change that produced them, under that change's type. Raw provider data and the DuckDB warehouse are never committed.
 - The rendered site and the static dbt docs are not committed; GitHub Actions builds them and deploys them to GitHub Pages.
 

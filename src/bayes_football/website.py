@@ -1,0 +1,419 @@
+"""Build the static website in site/ into site/_site/.
+
+The build writes two JSON files from the model outputs and the warehouse, copies the fonts,
+styles and scripts in site/assets/, and renders one HTML page per template: the forecast,
+the clubs index and a page for each current club. Static text is rendered here; the
+interactive parts (model switch, heatmap, charts) are drawn in the browser by
+site/assets/js/site.js from the JSON files.
+"""
+
+import functools
+import http.server
+import json
+import math
+import shutil
+import threading
+from collections.abc import Callable, Sequence
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import jinja2
+import polars as pl
+
+from bayes_football import warehouse
+from bayes_football.config import CURRENT_SEASON, LATEST_DIR, SITE_BUILD_DIR, SITE_DIR
+
+# The site's page background. It must match --background in site/assets/css/site.css.
+BACKGROUND = "#0e1013"
+# Dark text for light club colours: the page background, so it reads as part of the theme.
+DARK_TEXT = BACKGROUND
+LIGHT_TEXT = "#ffffff"
+# WCAG 2.1 minimum contrast for chart marks and other graphics against their background.
+MIN_GRAPHIC_CONTRAST = 3.0
+# Colour for a club that has none recorded: a mid grey that passes MIN_GRAPHIC_CONTRAST.
+FALLBACK_COLOUR = "#8a919c"
+# Probabilities are rounded for the site; four places is finer than 10,000 simulations resolve.
+DECIMALS = 4
+PREVIEW_PORT = 4200
+
+
+def _channels(colour: str) -> tuple[int, int, int]:
+    """The red, green and blue channels (0-255) of a hex colour such as '#00194a'."""
+    if len(colour) != 7 or not colour.startswith("#"):
+        raise ValueError(f"Expected a colour like '#00194a', got {colour!r}")
+    return int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)
+
+
+def relative_luminance(colour: str) -> float:
+    """WCAG 2.1 relative luminance: 0 for black, 1 for white."""
+    linear = []
+    for channel in _channels(colour):
+        value = channel / 255
+        linear.append(value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4)
+    red, green, blue = linear
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast_ratio(first: str, second: str) -> float:
+    """WCAG 2.1 contrast ratio between two colours, from 1 (identical) to 21."""
+    lighter, darker = sorted((relative_luminance(first), relative_luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def screen_colour(
+    colour: str, background: str = BACKGROUND, minimum: float = MIN_GRAPHIC_CONTRAST
+) -> str:
+    """The club colour to draw with: the colour itself, lightened until it passes `minimum`.
+
+    Lightening mixes the colour with white one per cent at a time, so the hue is kept and
+    the change is as small as it can be. White always passes against a dark background.
+    """
+    red, green, blue = _channels(colour)
+    for step in range(101):
+        share = step / 100
+        mixed = "#" + "".join(
+            f"{round(channel + (255 - channel) * share):02x}" for channel in (red, green, blue)
+        )
+        if contrast_ratio(mixed, background) >= minimum:
+            return mixed
+    raise ValueError(f"No lightened version of {colour} reaches {minimum}:1 on {background}")
+
+
+def text_colour(background: str) -> str:
+    """White or dark text, whichever contrasts more with `background`."""
+    light = contrast_ratio(LIGHT_TEXT, background)
+    dark = contrast_ratio(DARK_TEXT, background)
+    return LIGHT_TEXT if light >= dark else DARK_TEXT
+
+
+def _club(row: dict[str, Any]) -> dict[str, Any]:
+    """A club's names and colours as the site uses them."""
+    band = row["colour_primary"] or FALLBACK_COLOUR
+    return {
+        "id": row["team_id"],
+        "name": row["team_name"],
+        "short": row["short_name"],
+        "code": row["team_code"],
+        "colour": screen_colour(band),
+        "band": band,
+        "band_text": text_colour(band),
+    }
+
+
+def forecast_payload(
+    clubs: pl.DataFrame,
+    table: pl.DataFrame,
+    positions: pl.DataFrame,
+    zones: pl.DataFrame,
+    zone_definitions: pl.DataFrame,
+) -> dict[str, Any]:
+    """The home page's data: each club's table so far and every model's forecast.
+
+    `table` and `zone_definitions` hold the current season only; `positions` and `zones` are
+    the latest forecast outputs, with one row per club, model and position or zone.
+    """
+    as_of = positions["as_of"].unique().to_list()
+    if len(as_of) != 1:
+        raise ValueError(f"Expected one forecast date in positions, found {as_of}")
+    standings = {row["team_id"]: row for row in table.iter_rows(named=True)}
+    entries = []
+    for row in clubs.iter_rows(named=True):
+        team = row["team_id"]
+        forecasts: dict[str, Any] = {}
+        for model in positions["model"].unique(maintain_order=True).to_list():
+            probabilities = (
+                positions.filter(model=model, team_id=team)
+                .sort("position")["probability"]
+                .to_list()
+            )
+            expected = sum(place * p for place, p in enumerate(probabilities, start=1))
+            forecasts[model] = {
+                "positions": [round(p, DECIMALS) for p in probabilities],
+                "expected": round(expected, 2),
+                "zones": {
+                    zone["zone"]: round(zone["probability"], DECIMALS)
+                    for zone in zones.filter(model=model, team_id=team).iter_rows(named=True)
+                },
+            }
+        standing = standings[team]
+        entries.append(
+            {
+                **_club(row),
+                "position": standing["league_position"],
+                "played": standing["played"],
+                "points": int(standing["points"]),
+                "goal_difference": int(standing["goal_difference"]),
+                "forecast": forecasts,
+            }
+        )
+    return {
+        "season": CURRENT_SEASON.label,
+        "as_of": str(as_of[0]),
+        "zones": [
+            {
+                "zone": zone["zone"],
+                "label": zone["zone_label"],
+                "first": zone["first_position"],
+                "last": zone["last_position"],
+            }
+            for zone in zone_definitions.iter_rows(named=True)
+        ],
+        "clubs": entries,
+    }
+
+
+def clubs_payload(
+    clubs: pl.DataFrame, ratings: pl.DataFrame, matches: pl.DataFrame, fixtures: pl.DataFrame
+) -> dict[str, Any]:
+    """The club pages' data: M1 ratings, results so far and fixtures still to play.
+
+    `matches` and `fixtures` hold the current season only. Results run newest first and
+    fixtures soonest first.
+    """
+    payload: dict[str, Any] = {"ratings": {}, "results": {}, "fixtures": {}}
+    for parameter in ("attack", "defence"):
+        payload["ratings"][parameter] = {
+            row["team_id"]: {key: round(row[key], 3) for key in ("mean", "q05", "q95")}
+            for row in ratings.filter(parameter=parameter).iter_rows(named=True)
+        }
+    for team in clubs["team_id"].to_list():
+        results = []
+        for match in (
+            matches.filter((pl.col("home_team_id") == team) | (pl.col("away_team_id") == team))
+            .sort("match_date", "match_id", descending=True)
+            .iter_rows(named=True)
+        ):
+            home = match["home_team_id"] == team
+            results.append(
+                {
+                    "date": str(match["match_date"]),
+                    "opponent": match["away_team_id"] if home else match["home_team_id"],
+                    "venue": "H" if home else "A",
+                    "for": match["home_goals"] if home else match["away_goals"],
+                    "against": match["away_goals"] if home else match["home_goals"],
+                }
+            )
+        payload["results"][team] = results
+        payload["fixtures"][team] = [
+            {
+                "date": str(match["match_date"]),
+                "opponent": match["away_team_id"]
+                if match["home_team_id"] == team
+                else match["home_team_id"],
+                "venue": "H" if match["home_team_id"] == team else "A",
+            }
+            for match in fixtures.filter(
+                (pl.col("home_team_id") == team) | (pl.col("away_team_id") == team)
+            )
+            .sort("match_date", "match_id")
+            .iter_rows(named=True)
+        ]
+    return payload
+
+
+def ordinal(number: int) -> str:
+    """1st, 2nd, 3rd, 4th ... 11th, 12th, 13th, 21st."""
+    if number % 100 in (11, 12, 13):
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def percent(probability: float) -> str:
+    """A probability as the site shows it: whole per cents, with '<1%', '>99%' and '–' for 0.
+
+    Rounds halves up, as JavaScript's Math.round does in site.js.
+    """
+    if probability >= 0.995:
+        return ">99%"
+    if probability <= 0:
+        return "–"
+    if probability < 0.005:
+        return "<1%"
+    return f"{math.floor(probability * 100 + 0.5)}%"
+
+
+def signed(number: int) -> str:
+    """A goal difference with its sign: +3, −2 (a true minus sign) or 0."""
+    if number > 0:
+        return f"+{number}"
+    return f"−{abs(number)}" if number < 0 else "0"
+
+
+def long_date(day: date) -> str:
+    """A date such as '9 December 2026'."""
+    return f"{day.day} {day:%B %Y}"
+
+
+def _zone(forecast: dict[str, Any], zone: str) -> dict[str, Any]:
+    """One zone's definition (label, first and last position) from the forecast data."""
+    return next(z for z in forecast["zones"] if z["zone"] == zone)
+
+
+def zone_key(forecast: dict[str, Any]) -> list[dict[str, str]]:
+    """The legend under the heatmap: each marked zone's positions and what they mean."""
+
+    def span(zone: dict[str, Any]) -> str:
+        return f"{ordinal(zone['first'])}–{ordinal(zone['last'])}"
+
+    play_offs = _zone(forecast, "play_offs")
+    semis = [z for z in forecast["zones"] if z["zone"] == "play_off_semi_finals"]
+    note = (
+        f" ({ordinal(semis[0]['first'])} and {ordinal(semis[0]['last'])} go straight to the "
+        "semi-finals)"
+        if semis
+        else ""
+    )
+    return [
+        {
+            "class": "promotion",
+            "text": f"{span(_zone(forecast, 'automatic_promotion'))}: automatic promotion",
+        },
+        {"class": "play-offs", "text": f"{span(play_offs)}: play-offs{note}"},
+        {
+            "class": "relegation",
+            "text": f"{span(_zone(forecast, 'relegation'))}: relegation to League One",
+        },
+    ]
+
+
+def club_summary(club: dict[str, Any], forecast: dict[str, Any]) -> dict[str, str]:
+    """The figures in a club page's header: its table so far and M1's headline forecasts."""
+    m1 = club["forecast"]["m1"]
+    last_play_off = _zone(forecast, "play_offs")["last"]
+    relegation = m1["zones"].get("relegation", 0)
+    return {
+        "standing": (
+            f"{ordinal(club['position'])} · {club['points']} pts from {club['played']} games"
+            f" · goal difference {signed(club['goal_difference'])}"
+        ),
+        "expected": ordinal(round(m1["expected"])),
+        "play_offs": percent(sum(m1["positions"][:last_play_off])),
+        "relegation": percent(relegation) if relegation > 0 else "0%",
+    }
+
+
+def _templates(site_dir: Path) -> jinja2.Environment:
+    """The page templates in site/templates/, with HTML escaping on."""
+    return jinja2.Environment(
+        loader=jinja2.FileSystemLoader(site_dir / "templates"),
+        autoescape=jinja2.select_autoescape(),
+        undefined=jinja2.StrictUndefined,
+        keep_trailing_newline=True,
+    )
+
+
+def _write(path: Path, text: str) -> Path:
+    """Write a built file, creating its folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def render_site(
+    forecast: dict[str, Any],
+    clubs: dict[str, Any],
+    site_dir: Path = SITE_DIR,
+    out_dir: Path = SITE_BUILD_DIR,
+) -> list[Path]:
+    """Build the site into `out_dir` from the two data payloads; return the pages written.
+
+    `out_dir` is emptied first, so pages for clubs no longer in the league disappear.
+    """
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    shutil.copytree(site_dir / "assets", out_dir / "assets")
+    for name, payload in (("forecast", forecast), ("clubs", clubs)):
+        _write(out_dir / "data" / f"{name}.json", json.dumps(payload, separators=(",", ":")))
+
+    templates = _templates(site_dir)
+    season = forecast["season"]
+    as_of = long_date(date.fromisoformat(forecast["as_of"]))
+    pages = [
+        _write(
+            out_dir / "index.html",
+            templates.get_template("home.html").render(
+                root="./",
+                section="forecast",
+                season=season,
+                as_of=as_of,
+                zone_key=zone_key(forecast),
+            ),
+        ),
+        _write(
+            out_dir / "clubs" / "index.html",
+            templates.get_template("clubs.html").render(
+                root="../",
+                section="clubs",
+                season=season,
+                clubs=sorted(forecast["clubs"], key=lambda club: club["name"]),
+            ),
+        ),
+    ]
+    club_template = templates.get_template("club.html")
+    for club in forecast["clubs"]:
+        pages.append(
+            _write(
+                out_dir / "clubs" / f"{club['id']}.html",
+                club_template.render(
+                    root="../",
+                    section="clubs",
+                    season=season,
+                    club=club,
+                    summary=club_summary(club, forecast),
+                ),
+            )
+        )
+    return pages
+
+
+def build_site(
+    con: duckdb.DuckDBPyConnection,
+    latest_dir: Path = LATEST_DIR,
+    site_dir: Path = SITE_DIR,
+    out_dir: Path = SITE_BUILD_DIR,
+) -> list[Path]:
+    """Build the site from the warehouse and the latest model outputs."""
+    season = CURRENT_SEASON.label
+    clubs = warehouse.current_clubs(con)
+    forecast = forecast_payload(
+        clubs,
+        warehouse.standings(con).filter(season=season),
+        pl.read_parquet(latest_dir / "positions.parquet"),
+        pl.read_parquet(latest_dir / "zones.parquet"),
+        warehouse.season_zones(con).filter(season=season),
+    )
+    details = clubs_payload(
+        clubs,
+        pl.read_parquet(latest_dir / "m1_ratings.parquet"),
+        warehouse.played_matches(con).filter(season=season),
+        warehouse.remaining_fixtures(con).filter(season=season),
+    )
+    return render_site(forecast, details, site_dir, out_dir)
+
+
+def serve_site(
+    rebuild: Callable[[], object],
+    watched: Sequence[Path] = (SITE_DIR / "templates", SITE_DIR / "assets", LATEST_DIR),
+    out_dir: Path = SITE_BUILD_DIR,
+    port: int = PREVIEW_PORT,
+) -> None:
+    """Serve `out_dir` on `port` and call `rebuild` whenever a watched file changes.
+
+    Runs until interrupted. It binds to every interface so a port published from the
+    container reaches it. Polling is used because file events from a Windows host don't
+    reach a Linux container.
+    """
+    from watchfiles import watch  # a dev dependency, needed only for previews
+
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(out_dir))
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", port), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for _changes in watch(*watched, force_polling=True):
+            rebuild()
+    finally:
+        server.shutdown()

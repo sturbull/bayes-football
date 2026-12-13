@@ -21,6 +21,9 @@ stan/*
 dbt/target/
 dbt/logs/
 
+# The built website
+site/_site/
+
 # Hand-checked data samples; never committed
 sample_checked/
 

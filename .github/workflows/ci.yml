@@ -66,6 +66,9 @@ jobs:
       - name: Fit M1 to the current season (fails if the diagnostics gate fails)
         run: docker compose run --rm -T app just fit
 
+      - name: Build the website from the forecast
+        run: docker compose run --rm -T app just site-build
+
       - name: Backtest on completed seasons
         run: docker compose run --rm -T app just backtest
 

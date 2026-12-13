@@ -71,6 +71,16 @@ recovery:
 # Ingest, then transform
 pipeline: ingest transform
 
+# Build the website into site/_site/ (needs the warehouse and outputs/latest/)
+site-build:
+    uv run python -m bayes_football site
+
+# Preview the website at http://localhost:4200, rebuilding on changes (host; the container serves it)
+[script("powershell.exe", "-NoLogo", "-NoProfile", "-File")]
+[extension(".ps1")]
+site:
+    docker compose run --rm --service-ports app uv run python -m bayes_football site --serve
+
 # Generate the static dbt docs
 docs:
     uv run python -m bayes_football docs

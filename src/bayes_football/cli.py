@@ -9,6 +9,7 @@ import logging
 import os
 from dataclasses import asdict
 from importlib.metadata import version
+from pathlib import Path
 from typing import Annotated
 
 import cmdstanpy
@@ -27,6 +28,7 @@ from bayes_football.config import (
     HISTORY_SEASONS,
     LATEST_DIR,
     RECOVERY_DIR,
+    SITE_BUILD_DIR,
     WAREHOUSE_PATH,
 )
 from bayes_football.docs_check import find_gaps
@@ -43,6 +45,7 @@ from bayes_football.posterior_predictive import (
 from bayes_football.posterior_predictive import check as posterior_check
 from bayes_football.recovery import coverage_summary, recover
 from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS, SeasonState
+from bayes_football.website import PREVIEW_PORT, build_site, serve_site
 
 app = typer.Typer(no_args_is_help=True, help="Forecast the final EFL Championship table.")
 
@@ -427,6 +430,34 @@ def recovery(
             )
         )
     typer.echo(f"Recovery written to {RECOVERY_DIR}")
+
+
+def _build_site() -> list[Path]:
+    """Build the website with a fresh warehouse connection, closed afterwards."""
+    con = warehouse.connect()
+    try:
+        return build_site(con)
+    finally:
+        con.close()
+
+
+@app.command()
+def site(
+    serve: Annotated[
+        bool, typer.Option(help="Serve the site and rebuild it whenever a source file changes.")
+    ] = False,
+    port: Annotated[int, typer.Option(help="Port for --serve.")] = PREVIEW_PORT,
+) -> None:
+    """Build the website into site/_site/ from the warehouse and outputs/latest/."""
+    pages = _build_site()
+    typer.echo(f"Built {len(pages)} pages in {SITE_BUILD_DIR}")
+    if serve:
+        typer.echo(f"Serving at http://localhost:{port}; rebuilding on changes. Ctrl+C stops.")
+
+        def rebuild() -> None:
+            typer.echo(f"Rebuilt {len(_build_site())} pages")
+
+        serve_site(rebuild, port=port)
 
 
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})

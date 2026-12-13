@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Clubs · Championship forecast {{ season }}{% endblock %}
+{% block content %}
+<div class="page">
+  <div>
+    <div class="kicker">EFL Championship {{ season }}</div>
+    <h1 class="display">Clubs</h1>
+  </div>
+  <div class="club-grid">
+    {% for club in clubs %}
+    <a href="{{ club.id }}.html" style="--club: {{ club.colour }}">
+      <span class="disc" style="background: {{ club.band }}; color: {{ club.band_text }}" aria-hidden="true">{{ club.code }}</span>
+      {{ club.name }}
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
