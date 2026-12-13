@@ -7,11 +7,14 @@ import pytest
 
 from bayes_football.models.m1 import Draws
 from bayes_football.posterior_predictive import (
+    Replicates,
     check,
     club_rows,
     dispersion,
+    match_rows,
     outcome_rows,
     percentile,
+    replicate,
     scoreline_rows,
 )
 from bayes_football.simulate import SeasonState
@@ -97,3 +100,35 @@ def test_check_has_a_row_for_every_statistic() -> None:
     assert table.height == 17 + 3 + 2 + 9
     assert set(table["group"]) == {"scoreline", "outcome", "dispersion", "club"}
     assert table["percentile"].is_between(0, 1).all()
+
+
+def test_replicates_concat_joins_matches_and_pairs_draws() -> None:
+    first = Replicates(
+        _ints([1]),
+        _ints([0]),
+        np.ones((2, 1)),
+        np.ones((2, 1)),
+        _ints([[1], [2]]),
+        _ints([[0], [0]]),
+    )
+    second = Replicates(
+        _ints([2, 2]),
+        _ints([2, 1]),
+        np.full((2, 2), 2.0),
+        np.full((2, 2), 3.0),
+        _ints([[5, 6], [7, 8]]),
+        _ints([[1, 1], [1, 1]]),
+    )
+    joined = Replicates.concat([first, second])
+    assert joined.home_goals.tolist() == [1, 2, 2]
+    # Draw i of the joined replicates is draw i of each part, side by side.
+    assert joined.rep_home.tolist() == [[1, 5, 6], [2, 7, 8]]
+    assert joined.away_rate.shape == (2, 3)
+
+
+def test_match_rows_cover_scorelines_outcomes_and_dispersion() -> None:
+    n = 40
+    draws = Draws(np.zeros(n), np.full(n, 0.2), np.zeros((n, 3)), np.zeros((n, 3)))
+    rows = match_rows(replicate(draws, _state(), np.random.default_rng(2)))
+    assert len(rows) == 17 + 3 + 2
+    assert {row["group"] for row in rows} == {"scoreline", "outcome", "dispersion"}

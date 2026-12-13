@@ -121,3 +121,11 @@ def test_poisson_ratings_simulate_season_s_from_draw_s() -> None:
     assert (home_goals[[1, 3]] > 5).all()
     assert (away_goals[[0, 2]] == 0).all()
     assert (away_goals[[1, 3]] > 5).all()
+
+
+def test_every_keeps_every_nth_draw() -> None:
+    draws = Draws(np.arange(6.0), np.arange(6.0), np.arange(12.0).reshape(6, 2), np.zeros((6, 2)))
+    thinned = draws.every(2)
+    assert thinned.intercept.tolist() == [0.0, 2.0, 4.0]
+    assert thinned.attack.tolist() == [[0.0, 1.0], [4.0, 5.0], [8.0, 9.0]]
+    assert thinned.n_draws == 3

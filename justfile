@@ -52,6 +52,10 @@ fit:
 ppc:
     uv run python -m bayes_football ppc
 
+# Posterior predictive checks of M1 on each completed season and pooled; writes outputs/checks/
+ppc-history:
+    uv run python -m bayes_football ppc-history
+
 # Fit M1 in Stan and PyMC and check they agree (dev only; not run in CI)
 crosscheck:
     uv run python -m bayes_football crosscheck
