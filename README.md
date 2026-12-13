@@ -4,7 +4,7 @@ Forecasts of the final 2026-27 EFL Championship table from Bayesian models, upda
 
 It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site will explain the Bayesian fundamentals as well as the model behind the current forecast.
 
-**Status:** Phase 3, M1. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
+**Status:** Phase 4, the website. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
 
 ## Stack
 
@@ -14,7 +14,7 @@ It's a learning project and a worked example of an open analytics stack: a dbt d
 | Data | football-data.co.uk, football-data.org, TheSportsDB |
 | Warehouse and transform | DuckDB, dbt-core, SQLFluff |
 | Models | Stan via cmdstanpy, cross-checked with PyMC |
-| Site | Quarto and Observable JS, hosted on GitHub Pages (planned) |
+| Site | Static HTML built with Jinja2, Observable Plot charts, hosted on GitHub Pages (planned) |
 | Automation | just, pre-commit, GitHub Actions |
 
 ## Running it locally
@@ -39,6 +39,13 @@ uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write output
 uv run just fit         # fit M1 to the current season; fails if the sampler diagnostics fail
 ```
 
+The website is built from the warehouse and `outputs/latest/`, so run the pipeline and `fit` first:
+
+```sh
+uv run just site        # build the site and preview it at http://localhost:4200, rebuilding on changes
+uv run just site-build  # build the site into site/_site/ without serving it
+```
+
 Checks on the M1 model itself:
 
 ```sh
@@ -59,9 +66,9 @@ After a dependency change, rebuild the image with `uv run just image`. To run an
 |---|---|
 | [football-data.co.uk](https://football-data.co.uk) | Results, match statistics, expected goals and bookmaker odds, 2021-22 onwards |
 | [football-data.org](https://www.football-data.org) | The fixture list with kick-off times and scores |
-| [TheSportsDB](https://www.thesportsdb.com) | Club badges, kit images and colours |
+| [TheSportsDB](https://www.thesportsdb.com) | Club colours |
 
-Data provided by football-data.org. Club crests are the clubs' trade marks; this non-commercial project links to them for identification only. Raw provider data isn't committed to this repository; the pipeline downloads it on each run.
+Data provided by football-data.org. Raw provider data isn't committed to this repository; the pipeline downloads it on each run.
 
 ## Roadmap
 
@@ -70,8 +77,8 @@ Data provided by football-data.org. Club crests are the clubs' trade marks; this
 | 0 | Project foundation: environment, linting, type checks, tests, CI | Done |
 | 1 | Data pipeline: ingestion, dbt models, tests and docs | Done |
 | 2 | Season simulator, benchmark forecasts, scoring and backtests | Done |
-| 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | In progress |
-| 4 | Website: forecast, club pages, How it works, scenario tool, model log | Planned |
+| 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | Done |
+| 4 | Website: forecast, club pages, How it works, scenario tool, model log | In progress |
 | 5 | Scheduled updates after each matchday, and hosted dbt docs | Planned |
 | 6 | First public release, followed by the M2 hierarchical model | Planned |
 
@@ -87,3 +94,5 @@ Later work will add:
 ## Licence
 
 Code is released under the [MIT licence](LICENSE). Site text, write-ups and model outputs are released under [CC BY 4.0](LICENSE-content).
+
+The site serves its own copies of the Barlow Condensed and Inter fonts (SIL Open Font Licence) and of d3 and Observable Plot (ISC licence); their licences are in `site/assets/`.

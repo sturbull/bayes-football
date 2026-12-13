@@ -26,4 +26,5 @@ This section overrides the global data-inspection rules for this project only.
 - polars for dataframes. Type hints on every function; mypy runs in strict mode.
 - SQL style is enforced by SQLFluff (config in `pyproject.toml`), linting through the dbt `lint` target.
 - NZ spelling in site text, docs and dbt descriptions.
+- The site is static HTML: `website.py` renders `site/templates/` with Jinja2 and `site/assets/js/site.js` draws the interactive parts from JSON. It makes no third-party requests: fonts and JS libraries are pinned copies in `site/assets/`. After changing the site, check a built page's console errors and network requests in a headless browser.
 - Every dbt source, seed, model, column, singular test, macro and macro argument needs a description. `python -m bayes_football docs-check` enforces it; add `--catalog` to also catch built columns missing from YAML.

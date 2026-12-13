@@ -1,0 +1,344 @@
+import json
+import re
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+from bayes_football.config import SITE_DIR
+from bayes_football.website import (
+    BACKGROUND,
+    DARK_TEXT,
+    FALLBACK_COLOUR,
+    LIGHT_TEXT,
+    MIN_GRAPHIC_CONTRAST,
+    club_summary,
+    clubs_payload,
+    contrast_ratio,
+    forecast_payload,
+    long_date,
+    ordinal,
+    percent,
+    relative_luminance,
+    render_site,
+    screen_colour,
+    signed,
+    text_colour,
+    zone_key,
+)
+
+CLUBS = pl.DataFrame(
+    {
+        "team_id": ["alpha", "beta"],
+        "team_name": ["Alpha Town", "Beta United"],
+        "short_name": ["Alpha", "Beta"],
+        "team_code": ["ALP", "BET"],
+        "colour_primary": ["#00194a", None],
+    }
+)
+
+
+def test_luminance_and_contrast_match_wcag_reference_values() -> None:
+    assert relative_luminance("#000000") == 0
+    assert relative_luminance("#ffffff") == pytest.approx(1)
+    assert contrast_ratio("#ffffff", "#000000") == pytest.approx(21)
+    assert contrast_ratio("#000000", "#ffffff") == pytest.approx(21)
+    # WCAG's worked example: #777777 on white is just under 4.5:1.
+    assert contrast_ratio("#777777", "#ffffff") == pytest.approx(4.48, abs=0.01)
+
+
+def test_screen_colour_keeps_colours_that_pass() -> None:
+    assert contrast_ratio("#fdb913", BACKGROUND) >= MIN_GRAPHIC_CONTRAST
+    assert screen_colour("#fdb913") == "#fdb913"
+
+
+def test_screen_colour_lightens_dark_colours_just_enough() -> None:
+    lightened = screen_colour("#00194a")
+    assert contrast_ratio(lightened, BACKGROUND) >= MIN_GRAPHIC_CONTRAST
+    # It stops at the first mix that passes, so the result is only just over the line.
+    red, green, blue = (int(lightened[i : i + 2], 16) for i in (1, 3, 5))
+    assert red < green < blue  # still navy-blue in hue
+    assert contrast_ratio(lightened, BACKGROUND) < MIN_GRAPHIC_CONTRAST + 0.2
+
+
+def test_screen_colour_rejects_malformed_colours() -> None:
+    with pytest.raises(ValueError, match="Expected a colour"):
+        screen_colour("00194a")
+
+
+def test_text_colour_picks_the_higher_contrast() -> None:
+    assert text_colour("#00194a") == LIGHT_TEXT
+    assert text_colour("#fdb913") == DARK_TEXT
+
+
+def test_background_matches_the_site_stylesheet() -> None:
+    styles = (SITE_DIR / "assets" / "css" / "site.css").read_text(encoding="utf-8")
+    match = re.search(r"^\s*--background:\s*(#[0-9a-f]{6});", styles, re.MULTILINE)
+    assert match is not None
+    assert match.group(1) == BACKGROUND
+
+
+def _positions(model: str, by_club: dict[str, list[float]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        [
+            {
+                "team_id": team,
+                "position": place,
+                "probability": p,
+                "model": model,
+                "as_of": date(2026, 12, 9),
+            }
+            for team, probabilities in by_club.items()
+            for place, p in enumerate(probabilities, start=1)
+        ]
+    )
+
+
+def test_forecast_payload_combines_table_and_forecasts() -> None:
+    table = pl.DataFrame(
+        {
+            "team_id": ["beta", "alpha"],
+            "league_position": [1, 2],
+            "played": [3, 3],
+            "points": [7, 4],
+            "goal_difference": [3, -3],
+        }
+    )
+    positions = pl.concat(
+        [
+            _positions("m1", {"alpha": [0.25, 0.75], "beta": [0.75, 0.25]}),
+            _positions("m0", {"alpha": [0.5, 0.5], "beta": [0.5, 0.5]}),
+        ]
+    )
+    zones = pl.DataFrame(
+        {
+            "team_id": ["alpha", "beta"],
+            "zone": ["champions", "champions"],
+            "probability": [0.25, 0.75],
+            "model": ["m1", "m1"],
+        }
+    )
+    zone_definitions = pl.DataFrame(
+        {
+            "zone": ["champions"],
+            "zone_label": ["Champions"],
+            "first_position": [1],
+            "last_position": [1],
+        }
+    )
+    payload = forecast_payload(CLUBS, table, positions, zones, zone_definitions)
+
+    assert payload["as_of"] == "2026-12-09"
+    assert payload["zones"] == [{"zone": "champions", "label": "Champions", "first": 1, "last": 1}]
+    alpha, beta = payload["clubs"]
+    assert alpha["position"] == 2 and alpha["points"] == 4 and alpha["goal_difference"] == -3
+    assert alpha["band"] == "#00194a" and alpha["band_text"] == LIGHT_TEXT
+    assert contrast_ratio(alpha["colour"], BACKGROUND) >= MIN_GRAPHIC_CONTRAST
+    assert alpha["forecast"]["m1"] == {
+        "positions": [0.25, 0.75],
+        "expected": 1.75,
+        "zones": {"champions": 0.25},
+    }
+    assert alpha["forecast"]["m0"]["zones"] == {}
+    assert list(alpha["forecast"]) == ["m1", "m0"]
+    # A club with no recorded colour falls back to grey.
+    assert beta["band"] == FALLBACK_COLOUR and beta["colour"] == FALLBACK_COLOUR
+
+
+def test_forecast_payload_rejects_mixed_forecast_dates() -> None:
+    positions = pl.concat(
+        [
+            _positions("m1", {"alpha": [1.0, 0.0]}),
+            _positions("m1", {"beta": [0.0, 1.0]}).with_columns(as_of=pl.lit(date(2026, 12, 1))),
+        ]
+    )
+    with pytest.raises(ValueError, match="one forecast date"):
+        forecast_payload(CLUBS, pl.DataFrame(), positions, pl.DataFrame(), pl.DataFrame())
+
+
+def test_clubs_payload_lists_results_newest_first_from_each_side() -> None:
+    ratings = pl.DataFrame(
+        {
+            "parameter": ["intercept", "attack", "attack", "defence", "defence"],
+            "team_id": [None, "alpha", "beta", "alpha", "beta"],
+            "mean": [0.1, 0.12345, -0.12345, 0.0, 0.0],
+            "q05": [0.0, -0.1, -0.3, -0.2, -0.2],
+            "q95": [0.2, 0.3, 0.1, 0.2, 0.2],
+        }
+    )
+    matches = pl.DataFrame(
+        {
+            "match_id": ["m1", "m2"],
+            "match_date": [date(2026, 8, 1), date(2026, 8, 8)],
+            "home_team_id": ["alpha", "beta"],
+            "away_team_id": ["beta", "alpha"],
+            "home_goals": [2, 1],
+            "away_goals": [0, 1],
+        }
+    )
+    fixtures = pl.DataFrame(
+        {
+            "match_id": ["f1"],
+            "match_date": [date(2026, 12, 20)],
+            "home_team_id": ["alpha"],
+            "away_team_id": ["beta"],
+        }
+    )
+    payload = clubs_payload(CLUBS, ratings, matches, fixtures)
+
+    assert payload["ratings"]["attack"]["alpha"] == {"mean": 0.123, "q05": -0.1, "q95": 0.3}
+    assert "None" not in payload["ratings"]["attack"]
+    assert payload["results"]["alpha"] == [
+        {"date": "2026-08-08", "opponent": "beta", "venue": "A", "for": 1, "against": 1},
+        {"date": "2026-08-01", "opponent": "beta", "venue": "H", "for": 2, "against": 0},
+    ]
+    assert payload["results"]["beta"][1] == {
+        "date": "2026-08-01",
+        "opponent": "alpha",
+        "venue": "A",
+        "for": 0,
+        "against": 2,
+    }
+    assert payload["fixtures"]["beta"] == [
+        {"date": "2026-12-20", "opponent": "alpha", "venue": "A"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("number", "expected"),
+    [
+        (1, "1st"),
+        (2, "2nd"),
+        (3, "3rd"),
+        (4, "4th"),
+        (11, "11th"),
+        (12, "12th"),
+        (13, "13th"),
+        (21, "21st"),
+        (22, "22nd"),
+        (23, "23rd"),
+        (24, "24th"),
+        (111, "111th"),
+    ],
+)
+def test_ordinal(number: int, expected: str) -> None:
+    assert ordinal(number) == expected
+
+
+@pytest.mark.parametrize(
+    ("probability", "expected"),
+    [
+        (0.0, "–"),
+        (0.004, "<1%"),
+        (0.005, "1%"),
+        (0.125, "13%"),
+        (0.5, "50%"),
+        (0.994, "99%"),
+        (0.995, ">99%"),
+        (1.0, ">99%"),
+    ],
+)
+def test_percent_matches_the_sites_javascript(probability: float, expected: str) -> None:
+    # 0.125 rounds up to 13%, as Math.round does in site.js (Python's round() gives 12).
+    assert percent(probability) == expected
+
+
+def test_signed_and_long_date() -> None:
+    assert [signed(3), signed(0), signed(-2)] == ["+3", "0", "−2"]
+    assert long_date(date(2026, 12, 9)) == "9 December 2026"
+
+
+ZONES = [
+    {"zone": "champions", "label": "Champions", "first": 1, "last": 1},
+    {"zone": "automatic_promotion", "label": "Automatic promotion", "first": 1, "last": 2},
+    {"zone": "play_offs", "label": "Play-offs", "first": 3, "last": 8},
+    {"zone": "play_off_semi_finals", "label": "Play-off semi-finals", "first": 3, "last": 4},
+    {"zone": "relegation", "label": "Relegation", "first": 22, "last": 24},
+]
+
+
+def _site_club(team: str, name: str, positions: list[float]) -> dict[str, Any]:
+    return {
+        "id": team,
+        "name": name,
+        "short": name.split()[0],
+        "code": team[:3].upper(),
+        "colour": "#4f6082",
+        "band": "#00194a",
+        "band_text": LIGHT_TEXT,
+        "position": 2,
+        "played": 20,
+        "points": 22,
+        "goal_difference": -6,
+        "forecast": {
+            "m1": {"positions": positions, "expected": 16.6, "zones": {"relegation": 0.08}},
+        },
+    }
+
+
+def test_zone_key_describes_each_marked_zone() -> None:
+    assert zone_key({"zones": ZONES}) == [
+        {"class": "promotion", "text": "1st–2nd: automatic promotion"},
+        {
+            "class": "play-offs",
+            "text": "3rd–8th: play-offs (3rd and 4th go straight to the semi-finals)",
+        },
+        {"class": "relegation", "text": "22nd–24th: relegation to League One"},
+    ]
+
+
+def test_club_summary_adds_up_play_off_chances() -> None:
+    positions = [0.0, 0.01, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0] + [0.97 / 16] * 16
+    summary = club_summary(_site_club("millwall", "Millwall", positions), {"zones": ZONES})
+    assert summary == {
+        "standing": "2nd · 22 pts from 20 games · goal difference −6",
+        "expected": "17th",
+        "play_offs": "3%",
+        "relegation": "8%",
+    }
+
+
+def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> None:
+    out = tmp_path / "_site"
+    (out / "clubs").mkdir(parents=True)
+    (out / "clubs" / "relegated-club.html").write_text("old", encoding="utf-8")
+    forecast = {
+        "season": "2026-27",
+        "as_of": "2026-12-09",
+        "zones": ZONES,
+        "clubs": [
+            _site_club("millwall", "Millwall", [1 / 24] * 24),
+            _site_club("alpha", "Alpha & Omega", [1 / 24] * 24),
+        ],
+    }
+
+    pages = render_site(forecast, {"ratings": {}}, SITE_DIR, out)
+
+    assert sorted(str(p.relative_to(out)).replace("\\", "/") for p in pages) == [
+        "clubs/alpha.html",
+        "clubs/index.html",
+        "clubs/millwall.html",
+        "index.html",
+    ]
+    assert not (out / "clubs" / "relegated-club.html").exists()
+    assert (out / "assets" / "js" / "site.js").exists()
+    assert json.loads((out / "data" / "forecast.json").read_text(encoding="utf-8")) == forecast
+
+    home = (out / "index.html").read_text(encoding="utf-8")
+    assert "Updated 9 December 2026." in home
+    # Module imports need an explicit "./" or "../"; a bare "assets/..." fails to load.
+    assert 'href="./assets/css/site.css"' in home
+    assert 'from "./assets/js/site.js"' in home
+    assert "3rd–8th: play-offs" in home
+
+    club = (out / "clubs" / "millwall.html").read_text(encoding="utf-8")
+    assert "--club: #4f6082; --club-band: #00194a; --club-band-text: #ffffff;" in club
+    assert 'href="../assets/css/site.css"' in club
+    assert 'club("millwall", "../data/forecast.json", "../data/clubs.json")' in club
+
+    index = (out / "clubs" / "index.html").read_text(encoding="utf-8")
+    # Names are HTML-escaped, and clubs are listed alphabetically.
+    assert "Alpha &amp; Omega" in index
+    assert index.index("Alpha") < index.index("Millwall")

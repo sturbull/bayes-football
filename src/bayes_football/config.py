@@ -18,6 +18,9 @@ LATEST_DIR = OUTPUTS_DIR / "latest"
 BACKTEST_DIR = OUTPUTS_DIR / "backtest"
 RECOVERY_DIR = OUTPUTS_DIR / "recovery"
 CHECKS_DIR = OUTPUTS_DIR / "checks"
+# The website's templates and assets, and the built site (git-ignored).
+SITE_DIR = REPO_ROOT / "site"
+SITE_BUILD_DIR = SITE_DIR / "_site"
 
 
 @dataclass(frozen=True, order=True)

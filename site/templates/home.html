@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Championship forecast {{ season }}{% endblock %}
+{% block content %}
+<div class="page">
+  <section class="hero">
+    <div>
+      <div class="kicker">EFL Championship {{ season }}</div>
+      <h1 class="display">Who finishes where</h1>
+      <p>Chance of each club finishing in each position, from 10,000 simulated seasons. Updated {{ as_of }}.</p>
+    </div>
+    <div id="summary"></div>
+  </section>
+  <section class="controls">
+    <div id="model-toggle"></div>
+    <p id="model-note"></p>
+  </section>
+  <div id="heatmap">
+    <noscript><p class="note">The forecast table needs JavaScript.</p></noscript>
+  </div>
+  <section class="legend">
+    <div>
+      <h2>How to read this</h2>
+      <p>Each row is a club, ordered by expected finishing position. Each cell is the chance it finishes in that position; darker cells are less likely. Numbers show from 5%. Hover over a row, or tab to a club's name, to pick it out in the club's colour.</p>
+    </div>
+    <div>
+      {% for key in zone_key %}
+      <div class="key"><span class="swatch {{ key.class }}"></span>{{ key.text }}</div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+  import { home } from "{{ root }}assets/js/site.js";
+  home("{{ root }}data/forecast.json");
+</script>
+{% endblock %}
