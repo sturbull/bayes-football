@@ -7,9 +7,10 @@ FROM python:3.13.18-slim-trixie
 
 ARG CMDSTAN_VERSION=2.40.0
 
-# g++ and make compile CmdStan and each Stan model; git is for pre-commit; curl fetches CmdStan.
+# g++ and make compile CmdStan and each Stan model; git is for pre-commit; curl fetches CmdStan;
+# Node runs the site's JavaScript simulator in the tests that check it against Python's.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl g++ git make \
+    && apt-get install -y --no-install-recommends ca-certificates curl g++ git make nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.25 /uv /uvx /usr/local/bin/

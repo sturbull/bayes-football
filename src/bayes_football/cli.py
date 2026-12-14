@@ -305,10 +305,11 @@ def prior_check(seed: Seed = DEFAULT_SEED) -> None:
 
 @app.command()
 def fit(seed: Seed = DEFAULT_SEED) -> None:
-    """Fit M1 to the current season and write its ratings and diagnostics to outputs/latest/.
+    """Fit M1 to the current season; write its ratings, diagnostics and draws to outputs/latest/.
 
-    The fit must pass the diagnostics gate. If it fails, nothing is written, so the previous
-    outputs stay in place, and the command exits with an error.
+    The draws are the ones `simulate` uses for M1, for the site's scenario tool. The fit must
+    pass the diagnostics gate. If it fails, nothing is written, so the previous outputs stay
+    in place, and the command exits with an error.
     """
     state = _current_state(warehouse.connect())
     draws, checks = _m1_fit(state, seed)
@@ -323,6 +324,9 @@ def fit(seed: Seed = DEFAULT_SEED) -> None:
         **{key: pl.lit(value) for key, value in labels.items()}
     ).write_parquet(LATEST_DIR / "m1_ratings.parquet")
     pl.DataFrame([labels | asdict(checks)]).write_parquet(LATEST_DIR / "m1_diagnostics.parquet")
+    m1.draws_frame(draws, state.clubs).write_parquet(
+        LATEST_DIR / "m1_draws.parquet", compression="snappy"
+    )
     typer.echo(
         f"R-hat {checks.max_rhat:.4f}  ESS bulk {checks.min_ess_bulk:.0f}  "
         f"tail {checks.min_ess_tail:.0f}  divergences {checks.divergences}"

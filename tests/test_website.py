@@ -4,13 +4,17 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 import pytest
 
 from bayes_football.config import SITE_DIR
+from bayes_football.models.m1 import Draws
+from bayes_football.simulate import SeasonState
 from bayes_football.website import (
     BACKGROUND,
     DARK_TEXT,
+    DRAWS_FILE,
     FALLBACK_COLOUR,
     LIGHT_TEXT,
     MIN_GRAPHIC_CONTRAST,
@@ -25,6 +29,7 @@ from bayes_football.website import (
     relative_luminance,
     render_markdown,
     render_site,
+    scenarios_payload,
     screen_colour,
     signed,
     text_colour,
@@ -268,6 +273,47 @@ def test_clubs_payload_gives_each_club_its_readings_in_date_order() -> None:
     assert payload["history"]["beta"][0]["attack"]["mean"] == 0.0
 
 
+def test_scenarios_payload_numbers_clubs_as_the_state_does() -> None:
+    state = SeasonState(
+        season="2026-27",
+        as_of=date(2026, 12, 9),
+        clubs=("alpha", "beta"),
+        played_home=np.array([0]),
+        played_away=np.array([1]),
+        played_home_goals=np.array([2]),
+        played_away_goals=np.array([1]),
+        remaining_home=np.array([1]),
+        remaining_away=np.array([0]),
+        deductions=np.array([0, 3]),
+    )
+    fixtures = pl.DataFrame(
+        {
+            "match_id": ["late", "early"],
+            "match_date": [date(2027, 1, 2), date(2026, 12, 19)],
+            "home_team_id": ["alpha", "beta"],
+            "away_team_id": ["beta", "alpha"],
+        }
+    )
+    # One draw in which both clubs score at rate 1 everywhere.
+    draws = Draws(np.zeros(1), np.zeros(1), np.zeros((1, 2)), np.zeros((1, 2)))
+
+    payload = scenarios_payload(state, fixtures, draws, 2026)
+
+    assert payload["clubs"] == ["alpha", "beta"]
+    assert payload["played"] == {"home": [0], "away": [1], "home_goals": [2], "away_goals": [1]}
+    assert payload["deductions"] == [0, 3]
+    assert payload["seed"] == 2026
+    assert payload["draws"] == DRAWS_FILE
+    # Soonest first, sides as club indices, and equal sides give equal win chances.
+    assert [(f["id"], f["date"], f["home"], f["away"]) for f in payload["fixtures"]] == [
+        ("early", "2026-12-19", 1, 0),
+        ("late", "2027-01-02", 0, 1),
+    ]
+    home_win, draw, away_win = payload["fixtures"][0]["p"]
+    assert home_win == away_win
+    assert home_win + draw + away_win == pytest.approx(1, abs=1e-3)
+
+
 @pytest.mark.parametrize(
     ("number", "expected"),
     [
@@ -382,7 +428,12 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
         ],
     }
 
-    pages = render_site(forecast, {"ratings": {}}, {"games": []}, SITE_DIR, out)
+    draws = tmp_path / "m1_draws.parquet"
+    draws.write_bytes(b"draws")
+
+    pages = render_site(
+        forecast, {"ratings": {}}, {"games": []}, {"fixtures": []}, draws, SITE_DIR, out
+    )
 
     assert sorted(str(p.relative_to(out)).replace("\\", "/") for p in pages) == [
         "clubs/alpha.html",
@@ -390,10 +441,16 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
         "clubs/millwall.html",
         "how-it-works/index.html",
         "index.html",
+        "scenarios/index.html",
     ]
     assert not (out / "clubs" / "relegated-club.html").exists()
     assert (out / "assets" / "js" / "site.js").exists()
     assert json.loads((out / "data" / "forecast.json").read_text(encoding="utf-8")) == forecast
+    assert (out / "data" / DRAWS_FILE).read_bytes() == b"draws"
+
+    scenarios = (out / "scenarios" / "index.html").read_text(encoding="utf-8")
+    assert 'scenarios("../data/forecast.json", "../data/scenarios.json")' in scenarios
+    assert 'href="../scenarios/index.html" aria-current="page"' in scenarios
 
     home = (out / "index.html").read_text(encoding="utf-8")
     assert "Updated 9 December 2026." in home
