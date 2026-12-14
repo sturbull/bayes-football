@@ -4,7 +4,7 @@ Forecasts of the final 2026-27 EFL Championship table from Bayesian models, upda
 
 It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site will explain the Bayesian fundamentals as well as the model behind the current forecast.
 
-**Status:** Phase 4, the website. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
+**Status:** Phase 4, the website, is built; Phase 5, scheduled updates, is next. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
 
 ## Stack
 
@@ -37,10 +37,10 @@ uv run just docs-open   # generate the dbt docs site and open it
 uv run just simulate    # forecast the current season and write outputs/latest/
 uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write outputs/backtest/
 uv run just fit         # fit M1 to the current season; fails if the sampler diagnostics fail
-uv run just history     # refit M1 after each matchday so far, for the club pages' history charts
+uv run just history     # refit M0 and M1 after each matchday so far, for the history charts and live scores
 ```
 
-The website is built from the warehouse and `outputs/latest/`, so run the pipeline, `fit` and `history` first:
+The website is built from the warehouse, `outputs/latest/` and `outputs/backtest/`, so run the pipeline, `fit` and `history` first:
 
 ```sh
 uv run just site        # build the site and preview it at http://localhost:4200, rebuilding on changes
@@ -79,7 +79,7 @@ Data provided by football-data.org. Raw provider data isn't committed to this re
 | 1 | Data pipeline: ingestion, dbt models, tests and docs | Done |
 | 2 | Season simulator, benchmark forecasts, scoring and backtests | Done |
 | 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | Done |
-| 4 | Website: forecast, club pages, How it works, scenario tool, model log | In progress |
+| 4 | Website: forecast, club pages, How it works, scenario tool, model log | Done |
 | 5 | Scheduled updates after each matchday, and hosted dbt docs | Planned |
 | 6 | First public release, followed by the M2 hierarchical model | Planned |
 

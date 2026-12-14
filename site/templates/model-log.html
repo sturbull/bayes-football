@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Model log · Championship forecast {{ season }}{% endblock %}
+{% block content %}
+<div class="page">
+  <section class="hero">
+    <div>
+      <div class="kicker">Every version of the model</div>
+      <h1 class="display">Model log</h1>
+      <p>What each model does, when it changed and how its forecasts have scored, this season and in five past ones.</p>
+    </div>
+  </section>
+  <article class="prose model-log">
+    <h2 id="does-m1-beat-the-bookies">Does M1 beat the bookies?</h2>
+    <p class="answer"><strong>{{ scorecard.answer }}</strong> {{ scorecard.detail }}</p>
+    {% if live.models %}
+    <div class="tiles">
+      {% for model in live.models %}
+      <div class="tile{% if model.id == live.best %} best{% endif %}">
+        <div class="tile-label">{{ names[model.id].label }}{% if model.id == live.best %} <span class="badge">Best</span>{% endif %}</div>
+        <div class="tile-value"><strong>{{ chance(model.chance) }}</strong></div>
+        <div class="tile-note">{{ names[model.id].description }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="table-note">The chance each gave, on average, to the result that happened. Higher is better.</p>
+    {% if scorecard.gap %}<p>{{ scorecard.gap }}</p>{% endif %}
+    <figure class="interactive" id="live-chart"></figure>
+    {% endif %}
+    <p>Each match is forecast from the models as they stood after the latest matchday before it, refitted to the results up to then, so a forecast never uses a result it couldn't have known. Matches in the first matchday have no earlier fit, so scoring starts after it. Closing odds are the bookmakers' final prices before kick-off, averaged across bookmakers with their margin removed.</p>
+    <p>Scoring better than the closing odds wouldn't mean making money from betting on them: a bettor also pays the bookmaker's margin. Nothing on this site is betting advice.</p>
+
+    <h2 id="versions">Versions</h2>
+{{ versions | safe }}
+
+    <h2 id="backtest-by-season">Backtest by season</h2>
+    <p>The backtest refits each model at matchdays 5, 10, 15 and so on up to 45 of each past season, using only the results up to then, and scores its forecasts of the next five matchdays' {{ backtest_matches }} matches and of the final table. <a href="{{ root }}how-it-works/index.html#checking-the-model">How it works</a> explains the scores. M1's prior was chosen on {{ prior_seasons }}, so {{ backtest.holdout }} was held out to test it on results that played no part in building it.</p>
+    {% for table in backtest.tables %}
+    <h3>{{ metrics[table.metric].title }}</h3>
+    <table>
+      <thead>
+        <tr><th>Season</th>{% for model in table.models %}<th>{{ names[model].label }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for row in table.rows %}
+        <tr{% if row.season == "All" %} class="total"{% endif %}>
+          <td>{% if row.season == "All" %}All five{% else %}<span class="nowrap">{{ row.season }}</span>{% endif %}{% if row.held_out %} <span class="held-out">held out</span>{% endif %}</td>
+          {% for model in table.models %}
+          <td{% if model == row.best %} class="best"{% endif %}>{{ metrics[table.metric].format(row["values"][model]) }}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="table-note">{{ metrics[table.metric].note }} The best in each row is highlighted.</p>
+    {% endfor %}
+  </article>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+  import { modelLog } from "{{ root }}assets/js/site.js";
+  modelLog("{{ root }}data/model-log.json");
+</script>
+{% endblock %}

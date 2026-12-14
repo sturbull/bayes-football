@@ -1,6 +1,6 @@
 // The interactive parts of the forecast site. Each page's template calls one entry point,
-// home(), club(), scenarios() or howItWorks(), which fetches the site's JSON data and draws
-// into the page's containers. The scenario page simulates in a Web Worker
+// home(), club(), scenarios(), howItWorks() or modelLog(), which fetches the site's JSON data
+// and draws into the page's containers. The scenario page simulates in a Web Worker
 // (scenario-worker.js).
 // Static text (headings, the club header, legends) is rendered at build time by
 // src/bayes_football/website.py.
@@ -1392,6 +1392,98 @@ function samplerDemo(container, example) {
     ),
   );
   sizes.select(STEP_SIZES[1].id);
+}
+
+// Model log ----------------------------------------------------------------------------------
+
+// The models the live scorecard charts: label, colour and whether the line is dashed. M0 is
+// the baseline, so it's grey; the closing odds are dashed as well as blue.
+const LOG_SERIES = {
+  m0: ["M0", "#8a919c", false],
+  m1: ["M1", ZONE_COLOUR.automatic_promotion, false],
+  closing_odds: ["Closing odds", ZONE_COLOUR.play_offs, true],
+};
+
+function chance(p) {
+  return `${(p * 100).toFixed(1)}%`;
+}
+
+// Each model's running chance given to what happened, through the season so far.
+function liveChart(live, width) {
+  const series = Object.entries(LOG_SERIES).map(([id, [label, colour, dashed]]) => ({
+    label,
+    colour,
+    dashed,
+    points: live.running.filter((r) => r.model === id),
+  }));
+  // One row per point reached, with every model's score, for the hover readout.
+  const byMatchday = series[0].points.map((point, i) => ({
+    matchday: point.matchday,
+    text: [
+      `After matchday ${Math.floor(point.matchday)}`,
+      ...series.map((s) => `${s.label}: ${chance(s.points[i].chance)}`),
+    ].join("\n"),
+  }));
+  const values = live.running.map((r) => r.chance);
+  const pad = 0.005;
+  const chart = Plot.plot({
+    style: PLOT_STYLE,
+    width,
+    height: 300,
+    marginTop: 12,
+    marginLeft: 52,
+    marginRight: 12,
+    marginBottom: 40,
+    x: matchdayAxis(live.matchdays),
+    y: {
+      domain: [Math.min(...values) - pad, Math.max(...values) + pad],
+      ticks: 5,
+      tickFormat: (d) => `${(d * 100).toFixed(0)}%`,
+      grid: true,
+      label: null,
+    },
+    marks: [
+      ...series.map((s) =>
+        Plot.lineY(s.points, {
+          x: "matchday",
+          y: "chance",
+          stroke: s.colour,
+          strokeWidth: 2,
+          strokeDasharray: s.dashed ? "5,4" : null,
+        }),
+      ),
+      Plot.ruleX(byMatchday, Plot.pointerX({ x: "matchday", stroke: "#6b7280" })),
+      Plot.tip(
+        byMatchday,
+        Plot.pointerX({
+          x: "matchday",
+          frameAnchor: "top",
+          title: "text",
+          fill: BACKGROUND,
+          stroke: "#3a4049",
+        }),
+      ),
+    ],
+  });
+  const latest = series.map((s) => `${s.label} ${chance(s.points.at(-1)?.chance ?? NaN)}`).join(", ");
+  chart.setAttribute("role", "img");
+  chart.setAttribute(
+    "aria-label",
+    `Chance each model gave to what happened, running average after each matchday. Latest: ${latest}.`,
+  );
+  return el(
+    "div",
+    {},
+    legendKey(series.map((s) => [s.colour, s.label, s.dashed])),
+    chart,
+  );
+}
+
+export async function modelLog(dataUrl) {
+  const container = document.getElementById("live-chart");
+  if (!container) return;
+  const data = await fetchJson(dataUrl);
+  container.replaceChildren(liveChart(data.live, container.clientWidth - 42));
 }
 
 export async function howItWorks(dataUrl) {

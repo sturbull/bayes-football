@@ -34,7 +34,15 @@ from bayes_football.config import (
 )
 from bayes_football.docs_check import find_gaps
 from bayes_football.forecast import LIVE_MODELS, current_forecast, current_state
-from bayes_football.history import take_reading, update_history, wanted_readings
+from bayes_football.history import (
+    HISTORY_FILES,
+    LIVE_FILE,
+    History,
+    live_match_forecasts,
+    take_reading,
+    update_history,
+    wanted_readings,
+)
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
 from bayes_football.models import m1
@@ -198,11 +206,13 @@ def history(
         bool, typer.Option(help="Take every reading again, e.g. after a result is corrected.")
     ] = False,
 ) -> None:
-    """Refit M1 after each matchday of the current season; write its rating and zone history.
+    """Refit the models after each matchday of the current season; write their history.
 
-    Readings already in outputs/latest/ are reused, so a normal run fits only the matchdays
-    added since the last. Every fit must pass the diagnostics gate; if one fails, nothing is
-    written.
+    Writes M1's rating and zone history, both models' match chances after each matchday, and
+    the scores of every match forecast since the first matchday, with the closing odds
+    alongside. Readings already in outputs/latest/ are reused, so a normal run fits only the
+    matchdays added since the last. Every fit must pass the diagnostics gate; if one fails,
+    nothing is written.
     """
     con = warehouse.connect()
     season = CURRENT_SEASON.label
@@ -210,19 +220,28 @@ def history(
     remaining = warehouse.remaining_fixtures(con).filter(season=season)
     deductions = warehouse.points_deductions(con)
     zones = warehouse.season_zones(con).filter(season=season)
-    paths = (LATEST_DIR / "m1_rating_history.parquet", LATEST_DIR / "m1_zone_history.parquet")
-    stored = [None if rebuild or not path.exists() else pl.read_parquet(path) for path in paths]
+    paths = {name: LATEST_DIR / file for name, file in HISTORY_FILES.items()}
+    stored = (
+        None
+        if rebuild or not all(path.exists() for path in paths.values())
+        else History(**{name: pl.read_parquet(path) for name, path in paths.items()})
+    )
 
-    def take(as_of: date) -> tuple[pl.DataFrame, pl.DataFrame]:
-        typer.echo(f"Fitting M1 to results up to {as_of}")
+    def take(as_of: date) -> History:
+        typer.echo(f"Fitting M0 and M1 to results up to {as_of}")
         return take_reading(season, as_of, played, remaining, deductions, zones, simulations, seed)
 
     wanted = wanted_readings(season, played)
-    ratings, zone_history = update_history(wanted, stored[0], stored[1], take)
+    readings = update_history(wanted, stored, take)
+    live = live_match_forecasts(readings.matches, played, warehouse.closing_probabilities(con))
     LATEST_DIR.mkdir(parents=True, exist_ok=True)
-    ratings.write_parquet(paths[0])
-    zone_history.write_parquet(paths[1])
-    typer.echo(f"{wanted.height} readings for {season} written to {LATEST_DIR}")
+    for name, path in paths.items():
+        getattr(readings, name).write_parquet(path)
+    live.write_parquet(LATEST_DIR / LIVE_FILE)
+    typer.echo(
+        f"{wanted.height} readings and {live['match_id'].n_unique()} scored matches for "
+        f"{season} written to {LATEST_DIR}"
+    )
 
 
 @app.command()
