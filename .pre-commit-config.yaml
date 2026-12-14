@@ -9,6 +9,8 @@ repos:
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-added-large-files
+        # M1's latest posterior draws (about 2 MB) are committed for the scenario tool.
+        exclude: ^outputs/latest/m1_draws\.parquet$
   - repo: local
     hooks:
       - id: ruff-format
