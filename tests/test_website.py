@@ -18,10 +18,12 @@ from bayes_football.website import (
     clubs_payload,
     contrast_ratio,
     forecast_payload,
+    how_it_works_payload,
     long_date,
     ordinal,
     percent,
     relative_luminance,
+    render_markdown,
     render_site,
     screen_colour,
     signed,
@@ -314,12 +316,13 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
         ],
     }
 
-    pages = render_site(forecast, {"ratings": {}}, SITE_DIR, out)
+    pages = render_site(forecast, {"ratings": {}}, {"games": []}, SITE_DIR, out)
 
     assert sorted(str(p.relative_to(out)).replace("\\", "/") for p in pages) == [
         "clubs/alpha.html",
         "clubs/index.html",
         "clubs/millwall.html",
+        "how-it-works/index.html",
         "index.html",
     ]
     assert not (out / "clubs" / "relegated-club.html").exists()
@@ -342,3 +345,89 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
     # Names are HTML-escaped, and clubs are listed alphabetically.
     assert "Alpha &amp; Omega" in index
     assert index.index("Alpha") < index.index("Millwall")
+
+
+def test_render_markdown_lists_sections_and_leaves_maths_for_katex() -> None:
+    html, contents = render_markdown(
+        "## Learning one number\n\n"
+        "A rate $\\lambda < 2$ costs $5.\n\n"
+        "::: maths\n$$\na_1 & b\n$$\n:::\n\n"
+        "## Priors\n\n"
+        '<figure class="interactive" id="bayes-update"></figure>\n\n'
+        "| Metric | Real |\n|---|---|\n| Goals | 2.5 |\n"
+    )
+    assert contents == [
+        {"id": "learning-one-number", "title": "Learning one number"},
+        {"id": "priors", "title": "Priors"},
+    ]
+    assert '<h2 id="learning-one-number">' in html
+    # TeX is escaped for site.js to typeset; a lone dollar sign stays as text.
+    assert '<span class="math inline">\\lambda &lt; 2</span> costs $5.' in html
+    assert '<details class="maths">\n<summary>The maths</summary>' in html
+    assert '<div class="math block">\na_1 &amp; b\n</div>' in html
+    assert '<figure class="interactive" id="bayes-update"></figure>' in html
+    assert "<td>Goals</td>" in html
+
+
+def test_how_it_works_section_links_are_unique() -> None:
+    _, contents = render_markdown(
+        (SITE_DIR / "content" / "how-it-works.md").read_text(encoding="utf-8")
+    )
+    assert contents
+    assert len({item["id"] for item in contents}) == len(contents)
+
+
+def test_how_it_works_payload_follows_one_club_through_a_season() -> None:
+    matches = pl.DataFrame(
+        {
+            "season": ["2025-26", "2025-26", "2025-26", "2024-25"],
+            "match_id": [2, 1, 3, 9],
+            "match_date": [
+                date(2025, 8, 16),
+                date(2025, 8, 9),
+                date(2025, 8, 23),
+                date(2025, 1, 1),
+            ],
+            "home_team_id": ["blades", "owls", "blades", "blades"],
+            "away_team_id": ["owls", "blades", "rams", "owls"],
+            "home_goals": [2, 1, 0, 9],
+            "away_goals": [0, 3, 1, 9],
+        }
+    )
+    names = pl.DataFrame(
+        {
+            "team_id": ["blades", "owls", "rams"],
+            "team_name": ["Blades FC", "Owls FC", "Rams FC"],
+            "short_name": ["Blades", "Owls", "Rams"],
+        }
+    )
+
+    payload = how_it_works_payload(matches, names, "blades", "2025-26")
+
+    # In date order, with the club's own goals; the 2024-25 match is ignored.
+    assert payload["games"] == [
+        {"date": "2025-08-09", "opponent": "Owls", "venue": "A", "goals": 3},
+        {"date": "2025-08-16", "opponent": "Owls", "venue": "H", "goals": 2},
+        {"date": "2025-08-23", "opponent": "Rams", "venue": "H", "goals": 0},
+    ]
+    assert payload["club"] == "Blades FC"
+    # 7 goals in 3 matches: 7 / 6 goals per club per game.
+    assert payload["league_rate"] == pytest.approx(7 / 6, abs=1e-3)
+    shape, rate = payload["prior"]["shape"], payload["prior"]["rate"]
+    assert shape / rate == pytest.approx(7 / 6, abs=1e-3)
+
+
+def test_how_it_works_payload_needs_the_season() -> None:
+    empty = pl.DataFrame(
+        schema={
+            "season": pl.String,
+            "match_id": pl.Int64,
+            "match_date": pl.Date,
+            "home_team_id": pl.String,
+            "away_team_id": pl.String,
+            "home_goals": pl.Int64,
+            "away_goals": pl.Int64,
+        }
+    )
+    with pytest.raises(ValueError, match="No played matches for 2025-26"):
+        how_it_works_payload(empty, pl.DataFrame(), "blades", "2025-26")

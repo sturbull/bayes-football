@@ -5,6 +5,7 @@ runs the sampler through cmdstanpy, and returns the posterior draws as numpy arr
 compiles the program the first time it's used, inside the project's container.
 """
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -64,6 +65,20 @@ PRIOR_OPTIONS = {
 # mostly from forecasting better before matchday 20. Live fits use these priors.
 PRIORS_NAME = "spread_0.25"
 PRIORS = PRIOR_OPTIONS[PRIORS_NAME]
+
+
+def scoring_rate_prior(league_rate: float, priors: Priors = PRIORS) -> tuple[float, float]:
+    """A gamma (shape, rate) for one club's goals per game that matches M1's attack prior.
+
+    In M1 a club's scoring rate is the league's rate times exp(attack), with attack ~
+    normal(0, attack_scale). The league's rate is learned from every club's matches, so
+    for a single club the attack prior is what holds its estimate near average. That
+    makes the rate lognormal around `league_rate`; the gamma returned has mean
+    `league_rate` and the same coefficient of variation, sqrt(exp(attack_scale^2) - 1).
+    Its rate parameter reads as the number of games' evidence the prior is worth.
+    """
+    shape = 1 / math.expm1(priors.attack_scale**2)
+    return shape, shape / league_rate
 
 
 @dataclass(frozen=True)

@@ -2,9 +2,9 @@
 
 The build writes two JSON files from the model outputs and the warehouse, copies the fonts,
 styles and scripts in site/assets/, and renders one HTML page per template: the forecast,
-the clubs index and a page for each current club. Static text is rendered here; the
-interactive parts (model switch, heatmap, charts) are drawn in the browser by
-site/assets/js/site.js from the JSON files.
+the clubs index, a page for each current club, and How it works from Markdown in
+site/content/. Static text is rendered here; the interactive parts (model switch, heatmap,
+charts) and the maths are drawn in the browser by site/assets/js/site.js.
 """
 
 import functools
@@ -21,9 +21,17 @@ from typing import Any
 import duckdb
 import jinja2
 import polars as pl
+from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
+from markdown_it.utils import EnvType, OptionsDict
+from mdit_py_plugins.anchors import anchors_plugin
+from mdit_py_plugins.container import container_plugin
+from mdit_py_plugins.dollarmath import dollarmath_plugin
 
 from bayes_football import warehouse
 from bayes_football.config import CURRENT_SEASON, LATEST_DIR, SITE_BUILD_DIR, SITE_DIR
+from bayes_football.models import m1
 
 # The site's page background. It must match --background in site/assets/css/site.css.
 BACKGROUND = "#0e1013"
@@ -37,6 +45,10 @@ FALLBACK_COLOUR = "#8a919c"
 # Probabilities are rounded for the site; four places is finer than 10,000 simulations resolve.
 DECIMALS = 4
 PREVIEW_PORT = 4200
+# How it works follows one club through a finished season to show a Bayesian update: Sheffield
+# United scored 4 goals in their first 10 games of 2025-26 and 66 in 46.
+EXAMPLE_CLUB = "sheffield-united"
+EXAMPLE_SEASON = "2025-26"
 
 
 def _channels(colour: str) -> tuple[int, int, int]:
@@ -213,6 +225,40 @@ def clubs_payload(
     return payload
 
 
+def how_it_works_payload(
+    matches: pl.DataFrame, names: pl.DataFrame, club: str, season: str
+) -> dict[str, Any]:
+    """Data for How it works: one club's goals in each game of `season`, in date order, the
+    league's goals per club per game that season, and the gamma prior M1's attack prior
+    gives a club's scoring rate (see `m1.scoring_rate_prior`).
+    """
+    played = matches.filter(season=season)
+    if played.is_empty():
+        raise ValueError(f"No played matches for {season}")
+    # Goals per club per game: the mean over matches of (home goals + away goals) / 2.
+    league_rate = float(played.select(pl.mean_horizontal("home_goals", "away_goals").mean()).item())
+    short = dict(zip(names["team_id"], names["short_name"], strict=True))
+    own = played.filter((pl.col("home_team_id") == club) | (pl.col("away_team_id") == club))
+    games = [
+        {
+            "date": row["match_date"].isoformat(),
+            "opponent": short[row["away_team_id"] if home else row["home_team_id"]],
+            "venue": "H" if home else "A",
+            "goals": row["home_goals"] if home else row["away_goals"],
+        }
+        for row in own.sort("match_date", "match_id").iter_rows(named=True)
+        for home in [row["home_team_id"] == club]
+    ]
+    shape, rate = m1.scoring_rate_prior(league_rate)
+    return {
+        "club": names.filter(team_id=club)["team_name"].item(),
+        "season": season,
+        "league_rate": round(league_rate, 3),
+        "prior": {"shape": round(shape, 3), "rate": round(rate, 3)},
+        "games": games,
+    }
+
+
 def ordinal(number: int) -> str:
     """1st, 2nd, 3rd, 4th ... 11th, 12th, 13th, 21st."""
     if number % 100 in (11, 12, 13):
@@ -296,6 +342,40 @@ def club_summary(club: dict[str, Any], forecast: dict[str, Any]) -> dict[str, st
     }
 
 
+def _maths_box(
+    renderer: RendererHTML, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType
+) -> str:
+    """Open or close a `::: maths` block as a collapsed "The maths" box."""
+    if tokens[idx].nesting == 1:
+        return '<details class="maths">\n<summary>The maths</summary>\n'
+    return "</details>\n"
+
+
+def render_markdown(text: str) -> tuple[str, list[dict[str, str]]]:
+    """Render page Markdown to HTML; also return the contents: each section's id and title.
+
+    Sections are the level-2 headings, which get ids from their text. `$...$` and `$$...$$`
+    maths becomes escaped TeX in `math inline` and `math block` elements, which site.js
+    typesets with KaTeX. `::: maths` blocks become collapsed boxes, and pipe tables become
+    tables. Raw HTML is passed
+    through, so a page can hold placeholders for the interactive parts.
+    """
+    md = (
+        MarkdownIt("commonmark", {"html": True})
+        .enable("table")
+        .use(dollarmath_plugin)
+        .use(anchors_plugin, min_level=2, max_level=2)
+        .use(container_plugin, "maths", render=_maths_box)
+    )
+    tokens = md.parse(text)
+    contents = [
+        {"id": str(token.attrGet("id")), "title": tokens[i + 1].content}
+        for i, token in enumerate(tokens)
+        if token.type == "heading_open" and token.tag == "h2"
+    ]
+    return md.renderer.render(tokens, md.options, {}), contents
+
+
 def _templates(site_dir: Path) -> jinja2.Environment:
     """The page templates in site/templates/, with HTML escaping on."""
     return jinja2.Environment(
@@ -316,17 +396,22 @@ def _write(path: Path, text: str) -> Path:
 def render_site(
     forecast: dict[str, Any],
     clubs: dict[str, Any],
+    how_it_works: dict[str, Any],
     site_dir: Path = SITE_DIR,
     out_dir: Path = SITE_BUILD_DIR,
 ) -> list[Path]:
-    """Build the site into `out_dir` from the two data payloads; return the pages written.
+    """Build the site into `out_dir` from the data payloads; return the pages written.
 
     `out_dir` is emptied first, so pages for clubs no longer in the league disappear.
     """
     if out_dir.exists():
         shutil.rmtree(out_dir)
     shutil.copytree(site_dir / "assets", out_dir / "assets")
-    for name, payload in (("forecast", forecast), ("clubs", clubs)):
+    for name, payload in (
+        ("forecast", forecast),
+        ("clubs", clubs),
+        ("how-it-works", how_it_works),
+    ):
         _write(out_dir / "data" / f"{name}.json", json.dumps(payload, separators=(",", ":")))
 
     templates = _templates(site_dir)
@@ -367,6 +452,17 @@ def render_site(
                 ),
             )
         )
+    body, contents = render_markdown(
+        (site_dir / "content" / "how-it-works.md").read_text(encoding="utf-8")
+    )
+    pages.append(
+        _write(
+            out_dir / "how-it-works" / "index.html",
+            templates.get_template("how-it-works.html").render(
+                root="../", section="how-it-works", season=season, body=body, contents=contents
+            ),
+        )
+    )
     return pages
 
 
@@ -392,12 +488,20 @@ def build_site(
         warehouse.played_matches(con).filter(season=season),
         warehouse.remaining_fixtures(con).filter(season=season),
     )
-    return render_site(forecast, details, site_dir, out_dir)
+    example = how_it_works_payload(
+        warehouse.played_matches(con), warehouse.team_names(con), EXAMPLE_CLUB, EXAMPLE_SEASON
+    )
+    return render_site(forecast, details, example, site_dir, out_dir)
 
 
 def serve_site(
     rebuild: Callable[[], object],
-    watched: Sequence[Path] = (SITE_DIR / "templates", SITE_DIR / "assets", LATEST_DIR),
+    watched: Sequence[Path] = (
+        SITE_DIR / "templates",
+        SITE_DIR / "content",
+        SITE_DIR / "assets",
+        LATEST_DIR,
+    ),
     out_dir: Path = SITE_BUILD_DIR,
     port: int = PREVIEW_PORT,
 ) -> None:

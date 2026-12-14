@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}How it works · Championship forecast {{ season }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ root }}assets/katex/katex.min.css">
+{% endblock %}
+{% block content %}
+<div class="page">
+  <section class="hero">
+    <div>
+      <div class="kicker">The model behind the forecast</div>
+      <h1 class="display">How it works</h1>
+      <p>How the forecast turns this season's results into a chance for every club in every position, and how those chances are checked.</p>
+    </div>
+  </section>
+  <div class="essay">
+    <nav class="contents" aria-labelledby="contents-title">
+      <h2 id="contents-title" class="kicker">Contents</h2>
+      <ol>
+        {% for item in contents %}
+        <li><a href="#{{ item.id }}">{{ item.title }}</a></li>
+        {% endfor %}
+      </ol>
+    </nav>
+    <article class="prose">
+{{ body | safe }}
+    </article>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+  import { howItWorks } from "{{ root }}assets/js/site.js";
+  howItWorks("{{ root }}data/how-it-works.json");
+</script>
+{% endblock %}

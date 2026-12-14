@@ -459,3 +459,155 @@ table.heatmap {
   cursor: pointer;
   &:hover { color: var(--text); border-color: var(--muted); }
 }
+
+/* How it works ----------------------------------------------------------------------------- */
+
+.essay {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+  @media (max-width: 900px) { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+}
+
+.contents {
+  position: sticky;
+  top: 24px;
+  @media (max-width: 900px) { position: static; }
+  h2 { margin: 0 0 12px; }
+  ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+  li { color: var(--muted); font-size: 14px; line-height: 1.4; }
+  a { color: var(--soft); text-decoration: none; }
+  a:hover { color: var(--text); text-decoration: underline; }
+}
+
+/* Long text: about 65 characters a line at 18px. */
+.prose {
+  max-width: 68ch;
+  font-size: 18px;
+  line-height: 1.65;
+  color: var(--soft);
+  h2 {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 30px;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text);
+    margin: 56px 0 12px;
+    scroll-margin-top: 24px;
+  }
+  h2:first-child { margin-top: 0; }
+  h3 {
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--text);
+    margin: 36px 0 8px;
+  }
+  /* Wide tables scroll sideways inside the text column on small screens. */
+  table {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin: 1.5em 0 0.5em;
+    font-size: 14px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; border-bottom-color: var(--line-strong); }
+  th:first-child, td:first-child { text-align: left; color: var(--text); padding-left: 0; white-space: normal; min-width: 9em; }
+  .table-note { font-size: 13px; color: var(--muted); margin-bottom: 1.5em; }
+  /* Keeps a season label such as 2025-26 from breaking at its hyphen. */
+  .nowrap { white-space: nowrap; }
+  p, ul, ol { margin: 0 0 1em; }
+  li { margin-bottom: 0.4em; }
+  strong { color: var(--text); font-weight: 600; }
+  a { color: var(--accent); }
+  a:hover { color: var(--accent-hover); }
+  .math.block { overflow-x: auto; overflow-y: hidden; margin: 0 0 1em; }
+  .katex { font-size: 1.05em; color: var(--text); }
+}
+
+details.maths {
+  margin: 0 0 1.2em;
+  border-left: 3px solid var(--line-strong);
+  padding: 4px 0 4px 20px;
+  font-size: 16px;
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text);
+    font-size: 15px;
+    letter-spacing: 0.02em;
+  }
+  &[open] summary { margin-bottom: 12px; }
+  &[open] { border-left-color: var(--accent); }
+}
+
+/* Interactive figures inside long text. */
+.interactive {
+  margin: 1.5em 0;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 15px;
+  line-height: 1.5;
+  @media (max-width: 640px) { padding: 14px; }
+  figcaption { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  figcaption .more { display: block; margin-top: 12px; }
+  .chart-title {
+    margin: 20px 0 4px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+}
+
+.sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 20px;
+  @media (max-width: 640px) { grid-template-columns: minmax(0, 1fr); }
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  font-size: 13px;
+  span { color: var(--muted); font-weight: 600; }
+  output { grid-row: 1; grid-column: 2; color: var(--text); font-variant-numeric: tabular-nums; }
+  input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); min-height: 32px; }
+}
+
+.sampler-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px 20px;
+  .control { display: grid; gap: 6px; font-size: 13px; }
+  .control span { color: var(--muted); font-weight: 600; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .more { margin-top: 0; }
+  /* Room for the longest readout, so the charts don't jump as it changes. */
+  & + .readout { min-height: 4.95em; }
+  @media (max-width: 640px) { & + .readout { min-height: 8.25em; } }
+}
+
+.readout { margin: 16px 0 8px; color: var(--soft); min-height: 3em; }
+
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 13px;
+  color: var(--soft);
+  span { display: inline-flex; align-items: center; gap: 8px; }
+  i { display: inline-block; width: 20px; border-top: 2.5px solid; }
+  i.dashed { border-top-style: dashed; }
+}
