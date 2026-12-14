@@ -189,7 +189,7 @@ def test_clubs_payload_lists_results_newest_first_from_each_side() -> None:
             "away_team_id": ["beta"],
         }
     )
-    payload = clubs_payload(CLUBS, ratings, matches, fixtures)
+    payload = clubs_payload(CLUBS, ratings, matches, fixtures, *_history([]))
 
     assert payload["ratings"]["attack"]["alpha"] == {"mean": 0.123, "q05": -0.1, "q95": 0.3}
     assert "None" not in payload["ratings"]["attack"]
@@ -207,6 +207,65 @@ def test_clubs_payload_lists_results_newest_first_from_each_side() -> None:
     assert payload["fixtures"]["beta"] == [
         {"date": "2026-12-20", "opponent": "alpha", "venue": "A"}
     ]
+    assert payload["history"] == {"alpha": [], "beta": []}
+
+
+HISTORY_KEYS = {"season": pl.String, "as_of": pl.Date, "matches_played": pl.Int64}
+
+
+def _history(readings: list[tuple[date, int]]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Rating and zone history for CLUBS, one reading per (as_of, matches_played). At the nth
+    reading listed, alpha's attack rating is 0.1n and every title chance is 0.01n; the other
+    ratings are 0, and every 90% interval is the mean ± 0.2."""
+    rating_rows = []
+    zone_rows = []
+    for n, (as_of, played) in enumerate(readings, start=1):
+        for team in ("alpha", "beta"):
+            for parameter in ("attack", "defence"):
+                mean = 0.1 * n if (team, parameter) == ("alpha", "attack") else 0.0
+                rating_rows.append(
+                    ("2026-27", as_of, played, team, parameter, mean, mean - 0.2, mean + 0.2)
+                )
+            zone_rows.append(("2026-27", as_of, played, team, "champions", 0.01 * n))
+    ratings = pl.DataFrame(
+        rating_rows,
+        schema={**HISTORY_KEYS, "team_id": pl.String, "parameter": pl.String}
+        | dict.fromkeys(("mean", "q05", "q95"), pl.Float64),
+        orient="row",
+    )
+    zones = pl.DataFrame(
+        zone_rows,
+        schema={**HISTORY_KEYS, "team_id": pl.String, "zone": pl.String, "probability": pl.Float64},
+        orient="row",
+    )
+    return ratings, zones
+
+
+def test_clubs_payload_gives_each_club_its_readings_in_date_order() -> None:
+    matches = pl.DataFrame(
+        schema={
+            "match_id": pl.String,
+            "match_date": pl.Date,
+            "home_team_id": pl.String,
+            "away_team_id": pl.String,
+            "home_goals": pl.Int64,
+            "away_goals": pl.Int64,
+        }
+    )
+    ratings, zones = _history([(date(2026, 8, 23), 25), (date(2026, 8, 16), 12)])
+    latest = ratings.filter(as_of=date(2026, 8, 23))
+    fixtures = matches.drop("home_goals", "away_goals")
+    payload = clubs_payload(CLUBS, latest, matches, fixtures, ratings, zones)
+
+    alpha = payload["history"]["alpha"]
+    # Readings come out in date order, whatever order they're stored in; 25 matches is
+    # just past the second matchday.
+    assert [reading["matchday"] for reading in alpha] == [1.0, 2.08]
+    assert alpha[0]["attack"] == {"mean": 0.2, "q05": 0.0, "q95": 0.4}
+    assert alpha[1]["attack"]["mean"] == pytest.approx(0.1)
+    assert alpha[1]["defence"] == {"mean": 0.0, "q05": -0.2, "q95": 0.2}
+    assert alpha[1]["zones"] == {"champions": 0.01}
+    assert payload["history"]["beta"][0]["attack"]["mean"] == 0.0
 
 
 @pytest.mark.parametrize(

@@ -30,6 +30,7 @@ from mdit_py_plugins.container import container_plugin
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 
 from bayes_football import warehouse
+from bayes_football.backtest import MATCHES_PER_MATCHDAY
 from bayes_football.config import CURRENT_SEASON, LATEST_DIR, SITE_BUILD_DIR, SITE_DIR
 from bayes_football.models import m1
 
@@ -180,20 +181,44 @@ def forecast_payload(
 
 
 def clubs_payload(
-    clubs: pl.DataFrame, ratings: pl.DataFrame, matches: pl.DataFrame, fixtures: pl.DataFrame
+    clubs: pl.DataFrame,
+    ratings: pl.DataFrame,
+    matches: pl.DataFrame,
+    fixtures: pl.DataFrame,
+    rating_history: pl.DataFrame,
+    zone_history: pl.DataFrame,
 ) -> dict[str, Any]:
-    """The club pages' data: M1 ratings, results so far and fixtures still to play.
+    """The club pages' data: M1 ratings now and after each matchday, M1's zone chances after
+    each matchday, results so far and fixtures still to play.
 
-    `matches` and `fixtures` hold the current season only. Results run newest first and
-    fixtures soonest first.
+    `matches`, `fixtures` and the histories hold the current season only. Results run newest
+    first, fixtures soonest first and history readings in date order. A reading's matchday is
+    its matches played over the matches in a matchday, so it can fall between whole matchdays.
     """
-    payload: dict[str, Any] = {"ratings": {}, "results": {}, "fixtures": {}}
+    payload: dict[str, Any] = {"ratings": {}, "results": {}, "fixtures": {}, "history": {}}
     for parameter in ("attack", "defence"):
         payload["ratings"][parameter] = {
             row["team_id"]: {key: round(row[key], 3) for key in ("mean", "q05", "q95")}
             for row in ratings.filter(parameter=parameter).iter_rows(named=True)
         }
+    readings = rating_history.select("as_of", "matches_played").unique().sort("as_of")
     for team in clubs["team_id"].to_list():
+        own_ratings = rating_history.filter(team_id=team)
+        own_zones = zone_history.filter(team_id=team)
+        payload["history"][team] = [
+            {
+                "matchday": round(reading["matches_played"] / MATCHES_PER_MATCHDAY, 2),
+                **{
+                    row["parameter"]: {key: round(row[key], 3) for key in ("mean", "q05", "q95")}
+                    for row in own_ratings.filter(as_of=reading["as_of"]).iter_rows(named=True)
+                },
+                "zones": {
+                    row["zone"]: round(row["probability"], DECIMALS)
+                    for row in own_zones.filter(as_of=reading["as_of"]).iter_rows(named=True)
+                },
+            }
+            for reading in readings.iter_rows(named=True)
+        ]
         results = []
         for match in (
             matches.filter((pl.col("home_team_id") == team) | (pl.col("away_team_id") == team))
@@ -491,6 +516,8 @@ def build_site(
         pl.read_parquet(latest_dir / "m1_ratings.parquet"),
         warehouse.played_matches(con).filter(season=season),
         warehouse.remaining_fixtures(con).filter(season=season),
+        pl.read_parquet(latest_dir / "m1_rating_history.parquet").filter(season=season),
+        pl.read_parquet(latest_dir / "m1_zone_history.parquet").filter(season=season),
     )
     example = how_it_works_payload(
         warehouse.played_matches(con), warehouse.team_names(con), EXAMPLE_CLUB, EXAMPLE_SEASON
