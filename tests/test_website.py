@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from datetime import date
 from pathlib import Path
@@ -18,18 +19,21 @@ from bayes_football.website import (
     FALLBACK_COLOUR,
     LIGHT_TEXT,
     MIN_GRAPHIC_CONTRAST,
+    chance,
     club_summary,
     clubs_payload,
     contrast_ratio,
     forecast_payload,
     how_it_works_payload,
     long_date,
+    model_log_payload,
     ordinal,
     percent,
     relative_luminance,
     render_markdown,
     render_site,
     scenarios_payload,
+    scorecard,
     screen_colour,
     signed,
     text_colour,
@@ -414,6 +418,145 @@ def test_club_summary_adds_up_play_off_chances() -> None:
     }
 
 
+def _live_rows(model: str, log_losses: list[float]) -> list[dict[str, Any]]:
+    days = [date(2026, 8, 15), date(2026, 8, 15), date(2026, 8, 22)]
+    return [
+        {
+            "season": "2026-27",
+            "match_id": f"m{i}",
+            "match_date": day,
+            "model": model,
+            "rps": loss / 10,
+            "log_loss": loss,
+        }
+        for i, (day, loss) in enumerate(zip(days, log_losses, strict=True))
+    ]
+
+
+def _backtest_rows(model: str, season: str, metric: str, value: float, n: int) -> dict[str, Any]:
+    return {
+        "model": model,
+        "season": season,
+        "cutoff_matchday": 5,
+        "metric": metric,
+        "zone": None,
+        "value": value,
+        "n": n,
+    }
+
+
+def _model_log() -> dict[str, Any]:
+    live = pl.DataFrame(
+        _live_rows("m0", [1.2, 1.2, 1.2])
+        + _live_rows("m1", [1.0, 1.2, 1.4])
+        + _live_rows("closing_odds", [1.0, 1.0, 1.3])
+    )
+    # 24 matches by the first date and 36 by the second: matchdays 2 and 3.
+    played = pl.DataFrame({"match_date": [date(2026, 8, 15)] * 24 + [date(2026, 8, 22)] * 12})
+    rows = []
+    for season, scale in (("2024-25", 1.0), ("2025-26", 1.1)):
+        for model, value in (("m0", 1.2), ("m1_spread_0.25", 1.1), ("m1_spread_0.5", 1.15)):
+            rows.append(_backtest_rows(model, season, "match_log_loss", value * scale, 10))
+            rows.append(_backtest_rows(model, season, "match_rps", value / 5 * scale, 10))
+            rows.append(_backtest_rows(model, season, "table_rps", value / 10 * scale, 24))
+        rows.append(_backtest_rows("closing_odds", season, "match_log_loss", 1.0 * scale, 10))
+        rows.append(_backtest_rows("closing_odds", season, "match_rps", 0.2 * scale, 10))
+    # A zone score, which the log leaves out.
+    rows.append({**_backtest_rows("m0", "2024-25", "zone_brier", 9.0, 24), "zone": "relegation"})
+    selection = pl.DataFrame(
+        {
+            "model": ["m1_spread_0.25", "m1_spread_0.5"],
+            "match_log_loss": [1.1, 1.15],
+            "n": [10, 10],
+            "chosen": [True, False],
+            "seasons": ["2023-24, 2024-25"] * 2,
+        }
+    )
+    return model_log_payload(live, played, pl.DataFrame(rows), selection, "2025-26")
+
+
+def test_model_log_payload_scores_the_season_so_far() -> None:
+    live = _model_log()["live"]
+    assert live["matches"] == 3
+    # Mean log loss: M0 1.2, M1 1.2, closing odds 1.1.
+    assert live["models"] == [
+        {"id": "m0", "chance": round(math.exp(-1.2), 4), "rps": 0.12},
+        {"id": "m1", "chance": round(math.exp(-1.2), 4), "rps": 0.12},
+        {"id": "closing_odds", "chance": round(math.exp(-1.1), 4), "rps": 0.11},
+    ]
+    assert live["best"] == "closing_odds"
+    assert live["gap_closed"] == 0
+    assert live["matchdays"] == 46
+    # M1's running mean after each date: 1.1 over two matches, then 1.2 over three.
+    assert [r for r in live["running"] if r["model"] == "m1"] == [
+        {"model": "m1", "matchday": 2.0, "chance": round(math.exp(-1.1), 4)},
+        {"model": "m1", "matchday": 3.0, "chance": round(math.exp(-1.2), 4)},
+    ]
+
+
+def test_model_log_payload_shows_the_chosen_m1_by_season() -> None:
+    payload = _model_log()
+    chances, match_rps, table_rps = payload["backtest"]["tables"]
+    assert chances["metric"] == "match_log_loss"
+    assert chances["models"] == ["m0", "m1", "closing_odds"]
+    assert table_rps["models"] == ["m0", "m1"]
+    assert [row["season"] for row in chances["rows"]] == ["2024-25", "2025-26", "All"]
+    assert [row["held_out"] for row in chances["rows"]] == [False, True, False]
+    first = chances["rows"][0]
+    assert first["values"] == {
+        "m0": round(math.exp(-1.2), 4),
+        "m1": round(math.exp(-1.1), 4),
+        "closing_odds": round(math.exp(-1.0), 4),
+    }
+    assert first["best"] == "closing_odds"
+    # The total weights each season by its number of forecasts.
+    assert table_rps["rows"][2]["values"]["m1"] == round(0.11 * (1 + 1.1) / 2, 4)
+    assert table_rps["rows"][2]["best"] == "m1"
+    assert match_rps["rows"][1]["best"] == "closing_odds"
+    assert payload["backtest"]["matches"] == 20
+    assert payload["prior_choice"] == {
+        "0.25": round(math.exp(-1.1), 4),
+        "0.5": round(math.exp(-1.15), 4),
+    }
+    assert payload["prior_seasons"] == "2023-24 to 2024-25"
+
+
+def _live(m0: float, m1: float, odds: float, gap: float | None) -> dict[str, Any]:
+    return {
+        "season": "2026-27",
+        "matches": 228,
+        "models": [
+            {"id": "m0", "chance": m0},
+            {"id": "m1", "chance": m1},
+            {"id": "closing_odds", "chance": odds},
+        ],
+        "gap_closed": gap,
+    }
+
+
+def test_scorecard_answers_whether_m1_beats_the_closing_odds() -> None:
+    behind = scorecard(_live(0.339, 0.345, 0.353, 0.42))
+    assert behind == {
+        "answer": "Not yet.",
+        "detail": "Over the 228 matches of 2026-27 scored so far, the closing odds gave the "
+        "result that happened a 35.3% chance on average, and M1 34.5%.",
+        "gap": "M1 has closed 42% of the gap between M0, which treats every club as equal, "
+        "and the closing odds.",
+    }
+    ahead = scorecard(_live(0.339, 0.36, 0.353, 1.3))
+    assert ahead["answer"] == "So far, yes."
+    assert ahead["gap"] is None
+    assert scorecard(_live(0.339, 0.33, 0.353, -0.2))["gap"] == (
+        "M1 has done worse than M0, which treats every club as equal."
+    )
+    assert scorecard({**_live(0, 0, 0, None), "models": []})["answer"] == ("No matches scored yet.")
+
+
+def test_chance_shows_one_decimal_place() -> None:
+    assert chance(0.34497) == "34.5%"
+    assert chance(0.3) == "30.0%"
+
+
 def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> None:
     out = tmp_path / "_site"
     (out / "clubs").mkdir(parents=True)
@@ -432,7 +575,14 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
     draws.write_bytes(b"draws")
 
     pages = render_site(
-        forecast, {"ratings": {}}, {"games": []}, {"fixtures": []}, draws, SITE_DIR, out
+        forecast,
+        {"ratings": {}},
+        {"games": []},
+        {"fixtures": []},
+        _model_log(),
+        draws,
+        SITE_DIR,
+        out,
     )
 
     assert sorted(str(p.relative_to(out)).replace("\\", "/") for p in pages) == [
@@ -441,8 +591,17 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
         "clubs/millwall.html",
         "how-it-works/index.html",
         "index.html",
+        "model-log/index.html",
         "scenarios/index.html",
     ]
+    log = (out / "model-log" / "index.html").read_text(encoding="utf-8")
+    assert 'href="../model-log/index.html" aria-current="page"' in log
+    assert "<strong>Not yet.</strong>" in log
+    assert 'modelLog("../data/model-log.json")' in log
+    # The version entries quote the backtest's prior choice, filled in at build time.
+    assert f"a {chance(math.exp(-1.1))} chance on average and the wider one" in log
+    assert "2023-24 to 2024-25" in log
+    assert "{{" not in log
     assert not (out / "clubs" / "relegated-club.html").exists()
     assert (out / "assets" / "js" / "site.js").exists()
     assert json.loads((out / "data" / "forecast.json").read_text(encoding="utf-8")) == forecast

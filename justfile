@@ -48,7 +48,7 @@ backtest:
 fit:
     uv run python -m bayes_football fit
 
-# Refit M1 after each matchday of the current season and write its history to outputs/latest/
+# Refit M0 and M1 after each matchday this season; write history and live scores to outputs/latest/
 history:
     uv run python -m bayes_football history
 

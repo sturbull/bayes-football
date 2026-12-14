@@ -2,10 +2,10 @@
 
 The build writes JSON files from the model outputs and the warehouse, copies M1's posterior
 draws, the fonts, styles and scripts in site/assets/, and renders one HTML page per template:
-the forecast, the clubs index, a page for each current club, the scenario tool, and How it
-works from Markdown in site/content/. Static text is rendered here; the interactive parts
-(model switch, heatmap, charts, scenarios) and the maths are drawn in the browser by
-site/assets/js/site.js.
+the forecast, the clubs index, a page for each current club, the scenario tool, How it works
+and the model log, the last two with text from Markdown in site/content/. Static text and
+tables are rendered here; the interactive parts (model switch, heatmap, charts, scenarios)
+and the maths are drawn in the browser by site/assets/js/site.js.
 """
 
 import functools
@@ -32,9 +32,17 @@ from mdit_py_plugins.container import container_plugin
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 
 from bayes_football import warehouse
-from bayes_football.backtest import MATCHES_PER_MATCHDAY
-from bayes_football.config import CURRENT_SEASON, LATEST_DIR, SITE_BUILD_DIR, SITE_DIR
+from bayes_football.backtest import MATCHES_PER_MATCHDAY, ODDS_MODEL
+from bayes_football.config import (
+    BACKTEST_DIR,
+    CURRENT_SEASON,
+    HISTORY_SEASONS,
+    LATEST_DIR,
+    SITE_BUILD_DIR,
+    SITE_DIR,
+)
 from bayes_football.forecast import current_state
+from bayes_football.history import LIVE_FILE
 from bayes_football.models import m1
 from bayes_football.simulate import DEFAULT_SEED, SeasonState
 
@@ -57,6 +65,8 @@ EXAMPLE_SEASON = "2025-26"
 # M1's posterior draws, as `fit` writes them to outputs/latest/ and the site serves them in
 # data/ for the scenario tool.
 DRAWS_FILE = "m1_draws.parquet"
+# The models the model log scores, in the order it shows them.
+LOG_MODELS = ("m0", "m1", ODDS_MODEL)
 
 
 def _channels(colour: str) -> tuple[int, int, int]:
@@ -335,6 +345,216 @@ def how_it_works_payload(
     }
 
 
+def _weighted_mean(scores: pl.DataFrame) -> float:
+    """The mean of backtest scores with each weighted by its number of forecasts."""
+    return float(scores.select((pl.col("value") * pl.col("n")).sum() / pl.col("n").sum()).item())
+
+
+def _best(values: dict[str, float], higher_is_better: bool) -> str:
+    """The model with the best of `values`."""
+    pick = max if higher_is_better else min
+    return pick(values, key=values.__getitem__)
+
+
+def model_log_payload(
+    live: pl.DataFrame,
+    played: pl.DataFrame,
+    scores: pl.DataFrame,
+    selection: pl.DataFrame,
+    holdout: str,
+) -> dict[str, Any]:
+    """The model log's data: the live scorecard for the current season and the backtest.
+
+    `live` holds the scored match forecasts from `history` and `played` the current season's
+    played matches. `scores` and `selection` are the backtest's scores and M1's prior choice;
+    the chosen M1 is shown as M1. `holdout` is the season held out from that choice. Match
+    log loss is shown as the chance a model gave, on average, to what happened: the geometric
+    mean of those chances, exp(-mean log loss).
+    """
+    chosen = selection.filter("chosen")["model"].item()
+
+    def summary(rows: pl.DataFrame) -> dict[str, dict[str, float]]:
+        means = rows.group_by("model").agg(pl.col("log_loss").mean(), pl.col("rps").mean())
+        return {
+            row["model"]: {"log_loss": row["log_loss"], "rps": row["rps"]}
+            for row in means.iter_rows(named=True)
+        }
+
+    overall = summary(live)
+    models: list[dict[str, Any]] = [
+        {
+            "id": model,
+            "chance": round(math.exp(-overall[model]["log_loss"]), DECIMALS),
+            "rps": round(overall[model]["rps"], DECIMALS),
+        }
+        for model in LOG_MODELS
+        if model in overall
+    ]
+    gap_closed = None
+    if overall and overall["m0"]["log_loss"] > overall[ODDS_MODEL]["log_loss"]:
+        gap_closed = round(
+            (overall["m0"]["log_loss"] - overall["m1"]["log_loss"])
+            / (overall["m0"]["log_loss"] - overall[ODDS_MODEL]["log_loss"]),
+            DECIMALS,
+        )
+    # The running score after each date with matches scored, placed by matchday as on the
+    # club pages: the season's matches played by that date over the matches in a matchday.
+    dates = played["match_date"].sort()
+    running = []
+    for model in LOG_MODELS:
+        cumulative = (
+            live.filter(model=model)
+            .sort("match_date", "match_id")
+            .select(
+                "match_date",
+                (pl.col("log_loss").cum_sum() / pl.int_range(1, pl.len() + 1)).alias("mean"),
+            )
+        )
+        for day, mean in cumulative.group_by("match_date", maintain_order=True).last().iter_rows():
+            running.append(
+                {
+                    "model": model,
+                    "matchday": round(int((dates <= day).sum()) / MATCHES_PER_MATCHDAY, 2),
+                    "chance": round(math.exp(-mean), DECIMALS),
+                }
+            )
+
+    backtest = scores.filter(pl.col("zone").is_null()).with_columns(
+        pl.col("model").replace({chosen: "m1"})
+    )
+    seasons = sorted(backtest["season"].unique().to_list())
+    tables = []
+    for metric, models_shown, higher_is_better in (
+        ("match_log_loss", LOG_MODELS, True),
+        ("match_rps", LOG_MODELS, False),
+        ("table_rps", ("m0", "m1"), False),
+    ):
+        rows: list[dict[str, Any]] = []
+        for label, chosen_seasons in [
+            *((season, [season]) for season in seasons),
+            ("All", seasons),
+        ]:
+            values = {}
+            for model in models_shown:
+                mean = _weighted_mean(
+                    backtest.filter(
+                        pl.col("model") == model,
+                        pl.col("metric") == metric,
+                        pl.col("season").is_in(chosen_seasons),
+                    )
+                )
+                values[model] = math.exp(-mean) if metric == "match_log_loss" else mean
+            rows.append(
+                {
+                    "season": label,
+                    "held_out": label == holdout,
+                    "values": {model: round(value, DECIMALS) for model, value in values.items()},
+                    "best": _best(values, higher_is_better),
+                }
+            )
+        tables.append({"metric": metric, "models": list(models_shown), "rows": rows})
+
+    return {
+        "live": {
+            "season": CURRENT_SEASON.label,
+            "matches": live["match_id"].n_unique(),
+            "models": models,
+            "best": _best({m["id"]: m["chance"] for m in models}, True) if models else None,
+            "gap_closed": gap_closed,
+            # A double round robin: each club plays every other twice.
+            "matchdays": 2 * (2 * MATCHES_PER_MATCHDAY - 1),
+            "running": running,
+        },
+        "backtest": {
+            "holdout": holdout,
+            "matches": int(backtest.filter(model="m0", metric="match_log_loss")["n"].sum()),
+            "tables": tables,
+        },
+        # The chance M1 gave to what happened in the seasons that chose its prior, by spread.
+        "prior_choice": {
+            row["model"].removeprefix("m1_spread_"): round(
+                math.exp(-row["match_log_loss"]), DECIMALS
+            )
+            for row in selection.iter_rows(named=True)
+        },
+        "prior_seasons": " to ".join(selection["seasons"][0].split(", ")[i] for i in (0, -1)),
+    }
+
+
+def chance(probability: float) -> str:
+    """A chance given to what happened, to one decimal place: '34.5%'.
+
+    The models' averages differ by a point or two, so whole per cents would hide the gaps.
+    """
+    return f"{probability * 100:.1f}%"
+
+
+# How the model log names each model.
+MODEL_NAMES = {
+    "m0": {"label": "M0", "description": "Every club equal"},
+    "m1": {"label": "M1", "description": "Poisson ratings"},
+    ODDS_MODEL: {"label": "Closing odds", "description": "The bookmakers' average"},
+}
+# The model log's backtest tables: a title, how to show a value and a note for each score.
+LOG_METRICS: dict[str, dict[str, Any]] = {
+    "match_log_loss": {
+        "title": "Matches: chance given to what happened",
+        "format": chance,
+        "note": "The chance each gave, on average, to the result that happened. Higher is better.",
+    },
+    "match_rps": {
+        "title": "Matches: ranked probability score",
+        "format": "{:.3f}".format,
+        "note": "Average RPS of the match forecasts. Lower is better.",
+    },
+    "table_rps": {
+        "title": "Final table: ranked probability score",
+        "format": "{:.3f}".format,
+        "note": "Average RPS of each club's forecast final position. There are no closing "
+        "odds for the final table. Lower is better.",
+    },
+}
+
+
+def scorecard(live: dict[str, Any]) -> dict[str, str | None]:
+    """The answer to "Does M1 beat the bookies?" from the live scores in `model_log_payload`.
+
+    Returns the answer, a sentence with the numbers behind it, and a sentence on how much of
+    the gap from M0 to the closing odds M1 has closed (None when that doesn't apply: before
+    any match is scored, or when M1 is ahead of the odds or the odds aren't ahead of M0).
+    """
+    if not live["models"]:
+        return {
+            "answer": "No matches scored yet.",
+            "detail": "Scoring starts once the second matchday is played.",
+            "gap": None,
+        }
+    chances = {model["id"]: model["chance"] for model in live["models"]}
+    so_far = f"Over the {live['matches']} matches of {live['season']} scored so far,"
+    if chances["m1"] > chances[ODDS_MODEL]:
+        answer = "So far, yes."
+        detail = (
+            f"{so_far} M1 gave the result that happened a {chance(chances['m1'])} chance on "
+            f"average, and the closing odds {chance(chances[ODDS_MODEL])}."
+        )
+    else:
+        answer = "Not yet."
+        detail = (
+            f"{so_far} the closing odds gave the result that happened a "
+            f"{chance(chances[ODDS_MODEL])} chance on average, and M1 {chance(chances['m1'])}."
+        )
+    gap_closed = live["gap_closed"]
+    gap = None
+    if gap_closed is not None and gap_closed < 1:
+        gap = (
+            f"M1 has closed {gap_closed * 100:.0f}% of the gap between M0, which treats every "
+            "club as equal, and the closing odds."
+            if gap_closed >= 0
+            else "M1 has done worse than M0, which treats every club as equal."
+        )
+    return {"answer": answer, "detail": detail, "gap": gap}
+
+
 def ordinal(number: int) -> str:
     """1st, 2nd, 3rd, 4th ... 11th, 12th, 13th, 21st."""
     if number % 100 in (11, 12, 13):
@@ -475,6 +695,7 @@ def render_site(
     clubs: dict[str, Any],
     how_it_works: dict[str, Any],
     scenarios: dict[str, Any],
+    model_log: dict[str, Any],
     draws: Path,
     site_dir: Path = SITE_DIR,
     out_dir: Path = SITE_BUILD_DIR,
@@ -492,6 +713,7 @@ def render_site(
         ("clubs", clubs),
         ("how-it-works", how_it_works),
         ("scenarios", scenarios),
+        ("model-log", model_log),
     ):
         _write(out_dir / "data" / f"{name}.json", json.dumps(payload, separators=(",", ":")))
     shutil.copyfile(draws, out_dir / "data" / DRAWS_FILE)
@@ -555,6 +777,30 @@ def render_site(
             ),
         )
     )
+    # The version entries are Jinja then Markdown, so they can quote the backtest's numbers.
+    entries = templates.from_string(
+        (site_dir / "content" / "model-log.md").read_text(encoding="utf-8")
+    ).render(chance=chance, **model_log)
+    versions, _ = render_markdown(entries)
+    pages.append(
+        _write(
+            out_dir / "model-log" / "index.html",
+            templates.get_template("model-log.html").render(
+                root="../",
+                section="model-log",
+                season=season,
+                live=model_log["live"],
+                scorecard=scorecard(model_log["live"]),
+                backtest=model_log["backtest"],
+                backtest_matches=f"{model_log['backtest']['matches']:,}",
+                prior_seasons=model_log["prior_seasons"],
+                versions=versions,
+                names=MODEL_NAMES,
+                metrics=LOG_METRICS,
+                chance=chance,
+            ),
+        )
+    )
     return pages
 
 
@@ -563,8 +809,9 @@ def build_site(
     latest_dir: Path = LATEST_DIR,
     site_dir: Path = SITE_DIR,
     out_dir: Path = SITE_BUILD_DIR,
+    backtest_dir: Path = BACKTEST_DIR,
 ) -> list[Path]:
-    """Build the site from the warehouse and the latest model outputs."""
+    """Build the site from the warehouse, the latest model outputs and the backtest."""
     season = CURRENT_SEASON.label
     clubs = warehouse.current_clubs(con)
     state = current_state(
@@ -597,8 +844,22 @@ def build_site(
     scenarios = scenarios_payload(
         state, warehouse.remaining_fixtures(con).filter(season=season), draws, DEFAULT_SEED
     )
+    model_log = model_log_payload(
+        pl.read_parquet(latest_dir / LIVE_FILE).filter(season=season),
+        warehouse.played_matches(con).filter(season=season),
+        pl.read_parquet(backtest_dir / "scores.parquet"),
+        pl.read_parquet(backtest_dir / "model_selection.parquet"),
+        HISTORY_SEASONS[-1].label,
+    )
     return render_site(
-        forecast, details, example, scenarios, latest_dir / DRAWS_FILE, site_dir, out_dir
+        forecast,
+        details,
+        example,
+        scenarios,
+        model_log,
+        latest_dir / DRAWS_FILE,
+        site_dir,
+        out_dir,
     )
 
 

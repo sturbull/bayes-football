@@ -1,30 +1,87 @@
-"""M1's ratings and forecast as they stood after each matchday of the current season.
+"""The models as they stood after each matchday of the current season, and how they've scored.
 
-The club pages chart how each club's ratings and zone chances have moved. A reading refits M1
-to the results up to a date and simulates the rest of the season from there. Readings are
-taken after every matchday, defined as in the backtest by match count (the date of the
-season's 12th, 24th, ... match), and after the latest result.
+The club pages chart how each club's ratings and zone chances have moved, and the model log
+scores the models' match forecasts as the season goes. A reading refits M0 and M1 to the
+results up to a date, simulates the rest of the season from there with M1, and records both
+models' chances for every match two clubs could still play. Readings are taken after every
+matchday, defined as in the backtest by match count (the date of the season's 12th, 24th, ...
+match), and after the latest result.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass, fields
 from datetime import date
 
 import numpy as np
 import polars as pl
 
-from bayes_football.backtest import MATCHES_PER_MATCHDAY, cutoff_dates
-from bayes_football.forecast import forecast_state
-from bayes_football.models import m1
-from bayes_football.simulate import build_state
+from bayes_football.backtest import MATCHES_PER_MATCHDAY, ODDS_MODEL, cutoff_dates, outcome_index
+from bayes_football.forecast import fit_m0, forecast_state
+from bayes_football.models import OUTCOMES, MatchModel, m1
+from bayes_football.scoring import log_loss, ranked_probability_score
+from bayes_football.simulate import SeasonState, build_state
 
 # The columns that identify a reading. A stored reading is reused only if all of them match,
 # so a reading taken before more matches were played on its date is taken again.
 READING_KEYS = ["season", "as_of", "matches_played"]
 RATING_COLUMNS = [*READING_KEYS, "team_id", "parameter", "mean", "q05", "q95"]
 ZONE_COLUMNS = [*READING_KEYS, "team_id", "zone", "probability"]
+MATCH_COLUMNS = [
+    *READING_KEYS,
+    "model",
+    "home_team_id",
+    "away_team_id",
+    "p_home",
+    "p_draw",
+    "p_away",
+]
+LIVE_COLUMNS = [
+    "season",
+    "match_id",
+    "match_date",
+    "forecast_as_of",
+    "model",
+    "p_home",
+    "p_draw",
+    "p_away",
+    "outcome",
+    "rps",
+    "log_loss",
+]
 
-# Takes the reading for a date: (ratings, zones) with RATING_COLUMNS and ZONE_COLUMNS.
-TakeReading = Callable[[date], tuple[pl.DataFrame, pl.DataFrame]]
+
+@dataclass(frozen=True)
+class History:
+    """Readings after each matchday, as long tables keyed by READING_KEYS.
+
+    - ratings: M1's attack and defence ratings per club (RATING_COLUMNS).
+    - zones: M1's zone chances per club (ZONE_COLUMNS).
+    - matches: M0's and M1's home win, draw and away win chances for every ordered pair of
+      clubs (MATCH_COLUMNS), so any match played after the reading can be scored, whenever
+      it ends up being played.
+    """
+
+    ratings: pl.DataFrame
+    zones: pl.DataFrame
+    matches: pl.DataFrame
+
+
+HISTORY_COLUMNS = {"ratings": RATING_COLUMNS, "zones": ZONE_COLUMNS, "matches": MATCH_COLUMNS}
+HISTORY_ORDER = {
+    "ratings": ["as_of", "parameter", "team_id"],
+    "zones": ["as_of", "zone", "team_id"],
+    "matches": ["as_of", "model", "home_team_id", "away_team_id"],
+}
+# Where `history` writes each table in outputs/latest/, and the scored match forecasts.
+HISTORY_FILES = {
+    "ratings": "m1_rating_history.parquet",
+    "zones": "m1_zone_history.parquet",
+    "matches": "match_chance_history.parquet",
+}
+LIVE_FILE = "live_match_forecasts.parquet"
+
+# Takes the reading for a date.
+TakeReading = Callable[[date], History]
 
 
 def reading_dates(
@@ -69,13 +126,13 @@ def take_reading(
     zones: pl.DataFrame,
     n_simulations: int,
     seed: int,
-) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Refit M1 to the results up to `as_of` and forecast the rest of the season from there.
+) -> History:
+    """Refit M0 and M1 to the results up to `as_of` and forecast the rest of the season.
 
     `played` and `remaining` hold the season's played matches and unplayed fixtures; matches
-    played after `as_of` count as unplayed. Returns the attack and defence ratings and the
-    zone chances. The fit enforces the diagnostics gate. With the same seed and data as the
-    `fit` and `simulate` commands, the latest reading reproduces the published forecast.
+    played after `as_of` count as unplayed. The M1 fit enforces the diagnostics gate. With the
+    same seed and data as the `fit` and `simulate` commands, the latest reading reproduces the
+    published forecast.
     """
     so_far = played.filter(pl.col("match_date") <= as_of)
     later = pl.concat(
@@ -104,46 +161,123 @@ def take_reading(
         .with_columns(keys)
         .select(RATING_COLUMNS)
     )
-    return ratings, forecast.zones.with_columns(keys).select(ZONE_COLUMNS)
+    chances = pl.concat(
+        pair_chances(state, model).with_columns(keys)
+        for model in (fit_m0(state, seed), m1.PoissonRatings(draws, "m1"))
+    )
+    return History(
+        ratings=ratings,
+        zones=forecast.zones.with_columns(keys).select(ZONE_COLUMNS),
+        matches=chances.select(MATCH_COLUMNS),
+    )
 
 
-def update_history(
-    wanted: pl.DataFrame,
-    ratings: pl.DataFrame | None,
-    zones: pl.DataFrame | None,
-    take: TakeReading,
-) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """The rating and zone history for the `wanted` readings.
+def pair_chances(state: SeasonState, model: MatchModel) -> pl.DataFrame:
+    """A model's home win, draw and away win chances for every ordered pair of clubs."""
+    n_clubs = len(state.clubs)
+    home, away = (index.ravel() for index in np.indices((n_clubs, n_clubs)))
+    pairs = home != away
+    home, away = home[pairs], away[pairs]
+    chances = model.outcome_probabilities(home, away)
+    clubs = np.array(state.clubs)
+    return pl.DataFrame(
+        {
+            "model": model.name,
+            "home_team_id": clubs[home],
+            "away_team_id": clubs[away],
+            "p_home": chances[:, 0],
+            "p_draw": chances[:, 1],
+            "p_away": chances[:, 2],
+        }
+    )
 
-    `ratings` and `zones` are the stored history, or None to take every reading afresh. A
-    stored reading is reused if both hold it; the rest are taken with `take`. Stored readings
-    that aren't wanted, such as an earlier latest result or another season, are dropped.
+
+def update_history(wanted: pl.DataFrame, stored: History | None, take: TakeReading) -> History:
+    """The history for the `wanted` readings.
+
+    `stored` is the stored history, or None to take every reading afresh. A stored reading is
+    reused if every table holds it; the rest are taken with `take`. Stored readings that
+    aren't wanted, such as an earlier latest result or another season, are dropped.
     """
-    if ratings is None or zones is None:
-        stored = wanted.clear()
-    else:
-        stored = (
-            ratings.select(READING_KEYS)
-            .unique()
-            .join(zones.select(READING_KEYS).unique(), on=READING_KEYS)
-        )
-    reused = wanted.join(stored, on=READING_KEYS, how="semi")
+    names = [field.name for field in fields(History)]
+    held = wanted.clear()
+    if stored is not None:
+        held = wanted.select(READING_KEYS)
+        for name in names:
+            held = held.join(getattr(stored, name), on=READING_KEYS, how="semi")
     taken = [
         take(row["as_of"])
-        for row in wanted.join(stored, on=READING_KEYS, how="anti").iter_rows(named=True)
+        for row in wanted.join(held, on=READING_KEYS, how="anti").iter_rows(named=True)
     ]
-    rating_parts = [part for part, _ in taken]
-    zone_parts = [part for _, part in taken]
-    if ratings is not None and zones is not None:
-        rating_parts.append(ratings.join(reused, on=READING_KEYS, how="semi"))
-        zone_parts.append(zones.join(reused, on=READING_KEYS, how="semi"))
-    empty_ratings = pl.DataFrame(schema=dict.fromkeys(RATING_COLUMNS))
-    empty_zones = pl.DataFrame(schema=dict.fromkeys(ZONE_COLUMNS))
-    return (
-        pl.concat([part.select(RATING_COLUMNS) for part in rating_parts] or [empty_ratings]).sort(
-            "as_of", "parameter", "team_id"
-        ),
-        pl.concat([part.select(ZONE_COLUMNS) for part in zone_parts] or [empty_zones]).sort(
-            "as_of", "zone", "team_id"
-        ),
+    tables = {}
+    for name in names:
+        columns = HISTORY_COLUMNS[name]
+        parts = [getattr(reading, name).select(columns) for reading in taken]
+        if stored is not None:
+            parts.append(getattr(stored, name).join(held, on=READING_KEYS, how="semi"))
+        tables[name] = pl.concat(
+            [part.select(columns) for part in parts]
+            or [pl.DataFrame(schema=dict.fromkeys(columns))]
+        ).sort(HISTORY_ORDER[name])
+    return History(**tables)
+
+
+def live_match_forecasts(
+    chances: pl.DataFrame, played: pl.DataFrame, odds: pl.DataFrame
+) -> pl.DataFrame:
+    """Score each model's forecast of every match played since the first reading.
+
+    `chances` is a history's matches table for one season, `played` that season's played
+    matches and `odds` the closing odds. A match is forecast from the latest reading before
+    its date, so the forecast uses only results the model could have seen beforehand. Matches
+    without closing odds are left out, so every model is scored on the same matches. Returns
+    one row per match and model (LIVE_COLUMNS), with the closing odds as model ODDS_MODEL.
+    """
+    readings = chances.select("as_of").unique().sort("as_of")
+    matches = (
+        played.join(odds, on="match_id")
+        .sort("match_date")
+        .join_asof(
+            readings.rename({"as_of": "forecast_as_of"}),
+            left_on="match_date",
+            right_on="forecast_as_of",
+            strategy="backward",
+            allow_exact_matches=False,
+        )
+        .drop_nulls("forecast_as_of")
     )
+    model_rows = matches.join(
+        chances.rename({"as_of": "forecast_as_of"}),
+        on=["forecast_as_of", "home_team_id", "away_team_id"],
+    )
+    odds_rows = matches.with_columns(
+        pl.lit(ODDS_MODEL).alias("model"),
+        pl.col("closing_prob_home").alias("p_home"),
+        pl.col("closing_prob_draw").alias("p_draw"),
+        pl.col("closing_prob_away").alias("p_away"),
+    )
+    columns = [
+        "season",
+        "match_id",
+        "match_date",
+        "forecast_as_of",
+        "model",
+        "p_home",
+        "p_draw",
+        "p_away",
+        "home_goals",
+        "away_goals",
+    ]
+    rows = pl.concat([model_rows.select(columns), odds_rows.select(columns)]).sort(
+        "match_date", "match_id", "model"
+    )
+    probabilities = rows.select("p_home", "p_draw", "p_away").to_numpy()
+    outcomes = outcome_index(
+        rows["home_goals"].to_numpy().astype(np.int64),
+        rows["away_goals"].to_numpy().astype(np.int64),
+    )
+    return rows.with_columns(
+        pl.Series("outcome", np.array(OUTCOMES)[outcomes]),
+        pl.Series("rps", ranked_probability_score(probabilities, outcomes)),
+        pl.Series("log_loss", log_loss(probabilities, outcomes)),
+    ).select(LIVE_COLUMNS)
