@@ -37,9 +37,10 @@ uv run just docs-open   # generate the dbt docs site and open it
 uv run just simulate    # forecast the current season and write outputs/latest/
 uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write outputs/backtest/
 uv run just fit         # fit M1 to the current season; fails if the sampler diagnostics fail
+uv run just history     # refit M1 after each matchday so far, for the club pages' history charts
 ```
 
-The website is built from the warehouse and `outputs/latest/`, so run the pipeline and `fit` first:
+The website is built from the warehouse and `outputs/latest/`, so run the pipeline, `fit` and `history` first:
 
 ```sh
 uv run just site        # build the site and preview it at http://localhost:4200, rebuilding on changes

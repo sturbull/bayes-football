@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from dataclasses import asdict
+from datetime import date
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
@@ -33,6 +34,7 @@ from bayes_football.config import (
 )
 from bayes_football.docs_check import find_gaps
 from bayes_football.forecast import LIVE_MODELS, current_forecast, current_state
+from bayes_football.history import take_reading, update_history, wanted_readings
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
 from bayes_football.models import m1
@@ -186,6 +188,41 @@ def simulate(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAUL
     pl.concat(f.positions for f in forecasts).write_parquet(LATEST_DIR / "positions.parquet")
     pl.concat(f.zones for f in forecasts).write_parquet(LATEST_DIR / "zones.parquet")
     typer.echo(f"Forecast for {CURRENT_SEASON.label} written to {LATEST_DIR}")
+
+
+@app.command()
+def history(
+    simulations: Simulations = DEFAULT_SIMULATIONS,
+    seed: Seed = DEFAULT_SEED,
+    rebuild: Annotated[
+        bool, typer.Option(help="Take every reading again, e.g. after a result is corrected.")
+    ] = False,
+) -> None:
+    """Refit M1 after each matchday of the current season; write its rating and zone history.
+
+    Readings already in outputs/latest/ are reused, so a normal run fits only the matchdays
+    added since the last. Every fit must pass the diagnostics gate; if one fails, nothing is
+    written.
+    """
+    con = warehouse.connect()
+    season = CURRENT_SEASON.label
+    played = warehouse.played_matches(con).filter(season=season)
+    remaining = warehouse.remaining_fixtures(con).filter(season=season)
+    deductions = warehouse.points_deductions(con)
+    zones = warehouse.season_zones(con).filter(season=season)
+    paths = (LATEST_DIR / "m1_rating_history.parquet", LATEST_DIR / "m1_zone_history.parquet")
+    stored = [None if rebuild or not path.exists() else pl.read_parquet(path) for path in paths]
+
+    def take(as_of: date) -> tuple[pl.DataFrame, pl.DataFrame]:
+        typer.echo(f"Fitting M1 to results up to {as_of}")
+        return take_reading(season, as_of, played, remaining, deductions, zones, simulations, seed)
+
+    wanted = wanted_readings(season, played)
+    ratings, zone_history = update_history(wanted, stored[0], stored[1], take)
+    LATEST_DIR.mkdir(parents=True, exist_ok=True)
+    ratings.write_parquet(paths[0])
+    zone_history.write_parquet(paths[1])
+    typer.echo(f"{wanted.height} readings for {season} written to {LATEST_DIR}")
 
 
 @app.command()

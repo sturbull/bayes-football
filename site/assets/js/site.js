@@ -402,6 +402,120 @@ function ratingRows(club, details) {
   });
 }
 
+// The zones charted over the season: id, label, colour and whether the line is dashed.
+const HISTORY_ZONES = [
+  ["champions", "Title", ZONE_COLOUR.automatic_promotion, true],
+  ["automatic_promotion", "Top 2", ZONE_COLOUR.automatic_promotion, false],
+  ["play_offs", "Play-offs", ZONE_COLOUR.play_offs, false],
+  ["relegation", "Relegation", ZONE_COLOUR.relegation, false],
+];
+
+function matchdayAxis(matchdays) {
+  return {
+    domain: [0, matchdays],
+    ticks: [0, 10, 20, 30, 40, matchdays],
+    label: "Matchday",
+    labelAnchor: "center",
+    labelArrow: "none",
+    labelOffset: 34,
+  };
+}
+
+function zoneHistoryChart(club, history, forecast, matchdays, width) {
+  const playOffs = zone(forecast, "play_offs");
+  const zones = HISTORY_ZONES.map(([id, label, colour, dashed]) => ({
+    label: id === "play_offs" ? `${label} (${ordinal(playOffs.first)}–${ordinal(playOffs.last)})` : label,
+    colour,
+    dashed,
+    points: history.map((r) => ({ matchday: r.matchday, p: r.zones[id] ?? 0 })),
+  }));
+  const latest = zones.map((z) => `${z.label} ${percent(z.points.at(-1)?.p ?? 0)}`).join(", ");
+  const chart = Plot.plot({
+    style: PLOT_STYLE,
+    width,
+    height: 320,
+    marginTop: 12,
+    marginLeft: 48,
+    marginRight: 12,
+    marginBottom: 40,
+    x: matchdayAxis(matchdays),
+    y: { domain: [0, 1], ticks: 5, tickFormat: (d) => `${Math.round(d * 100)}%`, grid: true, label: null },
+    marks: zones.flatMap((z) => [
+      Plot.lineY(z.points, {
+        x: "matchday",
+        y: "p",
+        stroke: z.colour,
+        strokeWidth: 2,
+        strokeDasharray: z.dashed ? "5,4" : null,
+      }),
+      Plot.dot(z.points, {
+        x: "matchday",
+        y: "p",
+        r: 2.5,
+        fill: z.colour,
+        title: (d) => `${z.label} after matchday ${Math.floor(d.matchday)}: ${percent(d.p)}`,
+      }),
+    ]),
+  });
+  chart.setAttribute("role", "img");
+  chart.setAttribute("aria-label", `${club.name}'s chances after each matchday. Latest: ${latest}.`);
+  return el(
+    "div",
+    {},
+    legendKey(zones.map((z) => [z.colour, z.label, z.dashed])),
+    chart,
+  );
+}
+
+// One rating over the season, as goals scored (attack) or conceded (defence) compared with
+// an average club. The defence scale is reversed, so up is better on both. `limit` is the
+// largest rating, in either direction, across every club's history, so all clubs share axes.
+function ratingHistoryChart(club, history, key, limit, matchdays, width) {
+  const sign = key === "attack" ? 1 : -1;
+  const change = (rating) => Math.exp(sign * rating) - 1;
+  const points = history
+    .filter((r) => r[key])
+    .map((r) => ({
+      matchday: r.matchday,
+      mean: change(r[key].mean),
+      low: change(r[key].q05),
+      high: change(r[key].q95),
+    }));
+  const signed = (d) => `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(Math.round(d * 100))}%`;
+  const chart = Plot.plot({
+    style: PLOT_STYLE,
+    width,
+    height: 170,
+    marginTop: 10,
+    marginLeft: 44,
+    marginRight: 12,
+    marginBottom: 40,
+    x: matchdayAxis(matchdays),
+    y: {
+      domain: [Math.exp(-limit) - 1, Math.exp(limit) - 1],
+      reverse: sign < 0,
+      ticks: 5,
+      tickFormat: signed,
+      grid: true,
+      label: null,
+    },
+    marks: [
+      Plot.ruleY([0], { stroke: "#6b7280" }),
+      Plot.areaY(points, { x: "matchday", y1: "low", y2: "high", fill: club.colour, fillOpacity: 0.25 }),
+      Plot.lineY(points, { x: "matchday", y: "mean", stroke: club.colour, strokeWidth: 2 }),
+      Plot.dot(points.slice(-1), { x: "matchday", y: "mean", r: 4, fill: club.colour, stroke: BACKGROUND, strokeWidth: 2 }),
+    ],
+  });
+  const label = key === "attack" ? "Attack" : "Defence";
+  const scale = key === "attack" ? "Goals scored vs average" : "Goals conceded vs average, fewer at the top";
+  chart.setAttribute("role", "img");
+  chart.setAttribute(
+    "aria-label",
+    `${label} rating after each matchday: ${scale}. Latest ${signed(points.at(-1)?.mean ?? 0)}.`,
+  );
+  return el("div", {}, el("div", { class: "rating-head" }, el("span", {}, label), el("span", {}, scale)), chart);
+}
+
 // A list that shows `initial` rows and a button to show the rest.
 function expandable(items, initial, render) {
   const list = el("div", {}, items.slice(0, initial).map(render));
@@ -446,6 +560,21 @@ export async function club(clubId, forecastUrl, detailsUrl) {
   const names = Object.fromEntries(forecast.clubs.map((c) => [c.id, c.short]));
   document.getElementById("position-chart").replaceChildren(positionChart(club, forecast));
   document.getElementById("ratings").replaceChildren(...ratingRows(club, details));
+  const history = details.history[clubId];
+  const matchdays = 2 * (forecast.clubs.length - 1);
+  const limit = Math.max(
+    ...Object.values(details.history).flatMap((readings) =>
+      readings.flatMap((r) => [r.attack, r.defence].flatMap((x) => (x ? [Math.abs(x.q05), Math.abs(x.q95)] : []))),
+    ),
+  );
+  const zoneBox = document.getElementById("zone-history");
+  zoneBox.replaceChildren(zoneHistoryChart(club, history, forecast, matchdays, zoneBox.clientWidth));
+  const ratingBox = document.getElementById("rating-history");
+  ratingBox.replaceChildren(
+    ...["attack", "defence"].map((key) =>
+      ratingHistoryChart(club, history, key, limit, matchdays, ratingBox.clientWidth),
+    ),
+  );
   document
     .getElementById("results")
     .replaceChildren(expandable(details.results[clubId], 6, resultRow(names)));

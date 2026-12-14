@@ -48,6 +48,10 @@ backtest:
 fit:
     uv run python -m bayes_football fit
 
+# Refit M1 after each matchday of the current season and write its history to outputs/latest/
+history:
+    uv run python -m bayes_football history
+
 # Posterior predictive checks of M1 on the current season; writes outputs/checks/
 ppc:
     uv run python -m bayes_football ppc
