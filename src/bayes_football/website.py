@@ -1,10 +1,11 @@
 """Build the static website in site/ into site/_site/.
 
-The build writes two JSON files from the model outputs and the warehouse, copies the fonts,
-styles and scripts in site/assets/, and renders one HTML page per template: the forecast,
-the clubs index, a page for each current club, and How it works from Markdown in
-site/content/. Static text is rendered here; the interactive parts (model switch, heatmap,
-charts) and the maths are drawn in the browser by site/assets/js/site.js.
+The build writes JSON files from the model outputs and the warehouse, copies M1's posterior
+draws, the fonts, styles and scripts in site/assets/, and renders one HTML page per template:
+the forecast, the clubs index, a page for each current club, the scenario tool, and How it
+works from Markdown in site/content/. Static text is rendered here; the interactive parts
+(model switch, heatmap, charts, scenarios) and the maths are drawn in the browser by
+site/assets/js/site.js.
 """
 
 import functools
@@ -20,6 +21,7 @@ from typing import Any
 
 import duckdb
 import jinja2
+import numpy as np
 import polars as pl
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererHTML
@@ -32,7 +34,9 @@ from mdit_py_plugins.dollarmath import dollarmath_plugin
 from bayes_football import warehouse
 from bayes_football.backtest import MATCHES_PER_MATCHDAY
 from bayes_football.config import CURRENT_SEASON, LATEST_DIR, SITE_BUILD_DIR, SITE_DIR
+from bayes_football.forecast import current_state
 from bayes_football.models import m1
+from bayes_football.simulate import DEFAULT_SEED, SeasonState
 
 # The site's page background. It must match --background in site/assets/css/site.css.
 BACKGROUND = "#0e1013"
@@ -50,6 +54,9 @@ PREVIEW_PORT = 4200
 # United scored 4 goals in their first 10 games of 2025-26 and 66 in 46.
 EXAMPLE_CLUB = "sheffield-united"
 EXAMPLE_SEASON = "2025-26"
+# M1's posterior draws, as `fit` writes them to outputs/latest/ and the site serves them in
+# data/ for the scenario tool.
+DRAWS_FILE = "m1_draws.parquet"
 
 
 def _channels(colour: str) -> tuple[int, int, int]:
@@ -253,6 +260,47 @@ def clubs_payload(
     return payload
 
 
+def scenarios_payload(
+    state: SeasonState, fixtures: pl.DataFrame, draws: m1.Draws, seed: int
+) -> dict[str, Any]:
+    """The scenario tool's data: the season so far and the fixtures left, for the browser's
+    simulator (site/assets/js/simulator.js), which reads M1's draws from DRAWS_FILE.
+
+    Clubs are numbered by their place in `state.clubs`. `fixtures` holds the current season's
+    remaining fixtures, soonest first; each carries M1's home win, draw and away win chances.
+    """
+    index = {club: i for i, club in enumerate(state.clubs)}
+    ordered = fixtures.sort("match_date", "match_id")
+    home = np.array([index[club] for club in ordered["home_team_id"]], dtype=np.int64)
+    away = np.array([index[club] for club in ordered["away_team_id"]], dtype=np.int64)
+    chances = m1.PoissonRatings(draws, "m1").outcome_probabilities(home, away)
+    return {
+        "as_of": str(state.as_of),
+        "seed": seed,
+        "draws": DRAWS_FILE,
+        "clubs": list(state.clubs),
+        "played": {
+            "home": state.played_home.tolist(),
+            "away": state.played_away.tolist(),
+            "home_goals": state.played_home_goals.tolist(),
+            "away_goals": state.played_away_goals.tolist(),
+        },
+        "deductions": state.deductions.tolist(),
+        "fixtures": [
+            {
+                "id": match_id,
+                "date": str(match_date),
+                "home": int(h),
+                "away": int(a),
+                "p": [round(float(p), DECIMALS) for p in row],
+            }
+            for match_id, match_date, h, a, row in zip(
+                ordered["match_id"], ordered["match_date"], home, away, chances, strict=True
+            )
+        ],
+    }
+
+
 def how_it_works_payload(
     matches: pl.DataFrame, names: pl.DataFrame, club: str, season: str
 ) -> dict[str, Any]:
@@ -426,10 +474,13 @@ def render_site(
     forecast: dict[str, Any],
     clubs: dict[str, Any],
     how_it_works: dict[str, Any],
+    scenarios: dict[str, Any],
+    draws: Path,
     site_dir: Path = SITE_DIR,
     out_dir: Path = SITE_BUILD_DIR,
 ) -> list[Path]:
-    """Build the site into `out_dir` from the data payloads; return the pages written.
+    """Build the site into `out_dir` from the data payloads and M1's draws file; return the
+    pages written.
 
     `out_dir` is emptied first, so pages for clubs no longer in the league disappear.
     """
@@ -440,8 +491,10 @@ def render_site(
         ("forecast", forecast),
         ("clubs", clubs),
         ("how-it-works", how_it_works),
+        ("scenarios", scenarios),
     ):
         _write(out_dir / "data" / f"{name}.json", json.dumps(payload, separators=(",", ":")))
+    shutil.copyfile(draws, out_dir / "data" / DRAWS_FILE)
 
     templates = _templates(site_dir)
     season = forecast["season"]
@@ -464,6 +517,16 @@ def render_site(
                 section="clubs",
                 season=season,
                 clubs=sorted(forecast["clubs"], key=lambda club: club["name"]),
+            ),
+        ),
+        _write(
+            out_dir / "scenarios" / "index.html",
+            templates.get_template("scenarios.html").render(
+                root="../",
+                section="scenarios",
+                season=season,
+                as_of=as_of,
+                zone_key=zone_key(forecast),
             ),
         ),
     ]
@@ -504,6 +567,15 @@ def build_site(
     """Build the site from the warehouse and the latest model outputs."""
     season = CURRENT_SEASON.label
     clubs = warehouse.current_clubs(con)
+    state = current_state(
+        season,
+        warehouse.played_matches(con),
+        warehouse.remaining_fixtures(con),
+        warehouse.points_deductions(con),
+    )
+    draws, draw_clubs = m1.draws_from_frame(pl.read_parquet(latest_dir / DRAWS_FILE))
+    if draw_clubs != state.clubs:
+        raise ValueError(f"{DRAWS_FILE} is for other clubs; run fit again")
     forecast = forecast_payload(
         clubs,
         warehouse.standings(con).filter(season=season),
@@ -522,7 +594,12 @@ def build_site(
     example = how_it_works_payload(
         warehouse.played_matches(con), warehouse.team_names(con), EXAMPLE_CLUB, EXAMPLE_SEASON
     )
-    return render_site(forecast, details, example, site_dir, out_dir)
+    scenarios = scenarios_payload(
+        state, warehouse.remaining_fixtures(con).filter(season=season), draws, DEFAULT_SEED
+    )
+    return render_site(
+        forecast, details, example, scenarios, latest_dir / DRAWS_FILE, site_dir, out_dir
+    )
 
 
 def serve_site(

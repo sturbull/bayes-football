@@ -237,6 +237,34 @@ def fit(
     return draws, diagnostics
 
 
+def draws_frame(draws: Draws, clubs: tuple[str, ...]) -> pl.DataFrame:
+    """Every draw as one row, for the scenario tool: intercept, home, then attack:<team_id>
+    and defence:<team_id> for each club. Float32 halves the file and keeps more precision
+    than the browser's simulation needs.
+    """
+    columns = {"intercept": draws.intercept, "home": draws.home}
+    for index, club in enumerate(clubs):
+        columns[f"attack:{club}"] = draws.attack[:, index]
+    for index, club in enumerate(clubs):
+        columns[f"defence:{club}"] = draws.defence[:, index]
+    return pl.DataFrame(columns).cast(pl.Float32)
+
+
+def draws_from_frame(frame: pl.DataFrame) -> tuple[Draws, tuple[str, ...]]:
+    """The draws and club order in a frame written by `draws_frame`."""
+    clubs = tuple(
+        column.removeprefix("attack:") for column in frame.columns if column.startswith("attack:")
+    )
+    as_float = frame.cast(pl.Float64)
+    draws = Draws(
+        intercept=as_float["intercept"].to_numpy(),
+        home=as_float["home"].to_numpy(),
+        attack=as_float.select(f"attack:{club}" for club in clubs).to_numpy(),
+        defence=as_float.select(f"defence:{club}" for club in clubs).to_numpy(),
+    )
+    return draws, clubs
+
+
 def summarise(draws: Draws, clubs: tuple[str, ...]) -> pl.DataFrame:
     """Posterior mean, sd and 90% interval of every parameter, on the log scale.
 

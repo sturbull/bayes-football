@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Scenarios · Championship forecast {{ season }}{% endblock %}
+{% block content %}
+<div class="page">
+  <section class="hero">
+    <div>
+      <div class="kicker">EFL Championship {{ season }}</div>
+      <h1 class="display">What if</h1>
+      <p>Pick results for any of the fixtures still to play and see how the forecast changes. The table below replays M1's 10,000 simulated seasons with your results in place. Forecast as of {{ as_of }}.</p>
+    </div>
+    <div id="scenario-summary"></div>
+  </section>
+  <section class="controls">
+    <div id="evidence-toggle"></div>
+    <p id="evidence-note"></p>
+  </section>
+  <section>
+    <div class="fixtures-head">
+      <h2 class="section">Fixtures</h2>
+      <div id="fixture-tools"></div>
+    </div>
+    <div id="fixtures">
+      <noscript><p class="note">The scenario tool needs JavaScript.</p></noscript>
+    </div>
+  </section>
+  <section>
+    <h2 class="section">Who finishes where</h2>
+    <p class="note" id="scenario-status" role="status">Loading the simulated seasons…</p>
+    <div id="heatmap"></div>
+  </section>
+  <section class="legend">
+    <div>
+      <h2>How this works</h2>
+      <p>A result you set is fixed in every simulated season, with a score drawn to match it. The other fixtures play out as before. With "Update ratings" on, seasons whose club ratings make your results more likely count for more, which is how M1 would rate the clubs if those results happened. The more surprising the results, the fewer seasons carry the weight; the readout shows how many seasons' worth remain. The small numbers in the last four columns are the change in percentage points from the forecast without your results. <a href="{{ root }}how-it-works/index.html#from-draws-to-a-final-table">How it works</a> explains how the simulated seasons are made.</p>
+    </div>
+    <div>
+      {% for key in zone_key %}
+      <div class="key"><span class="swatch {{ key.class }}"></span>{{ key.text }}</div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+  import { scenarios } from "{{ root }}assets/js/site.js";
+  scenarios("{{ root }}data/forecast.json", "{{ root }}data/scenarios.json");
+</script>
+{% endblock %}

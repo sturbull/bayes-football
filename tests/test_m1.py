@@ -81,6 +81,22 @@ def test_summarise_has_one_row_per_parameter() -> None:
     assert table["q05"][0] < table["q50"][0] < table["q95"][0]
 
 
+def test_draws_frame_round_trips_at_float32_precision() -> None:
+    frame = m1.draws_frame(_draws(), ("club-a", "club-b"))
+    assert frame.columns == [
+        "intercept",
+        "home",
+        "attack:club-a",
+        "attack:club-b",
+        "defence:club-a",
+        "defence:club-b",
+    ]
+    draws, clubs = m1.draws_from_frame(frame)
+    assert clubs == ("club-a", "club-b")
+    for name in ("intercept", "home", "attack", "defence"):
+        np.testing.assert_allclose(getattr(draws, name), getattr(_draws(), name), rtol=1e-7)
+
+
 @pytest.mark.parametrize("passed", [True, False])
 def test_fit_enforces_the_diagnostics_gate(monkeypatch: pytest.MonkeyPatch, passed: bool) -> None:
     diagnostics = Diagnostics(1.001 if passed else 1.05, 5000, 5000, 0)

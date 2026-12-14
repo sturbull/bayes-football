@@ -1,5 +1,7 @@
 // The interactive parts of the forecast site. Each page's template calls one entry point,
-// home(), club() or howItWorks(), which fetches the site's JSON data and draws into the page's containers.
+// home(), club(), scenarios() or howItWorks(), which fetches the site's JSON data and draws
+// into the page's containers. The scenario page simulates in a Web Worker
+// (scenario-worker.js).
 // Static text (headings, the club header, legends) is rendered at build time by
 // src/bayes_football/website.py.
 //
@@ -192,10 +194,20 @@ function paintCell(cell, p, colour) {
   cell.style.color = contrast(shown, dark) > contrast(shown, channels(CELL_TEXT)) ? BACKGROUND : CELL_TEXT;
 }
 
+// A change in a probability as signed whole percentage points; empty when it rounds to 0.
+function pointsChange(p, before) {
+  const change = Math.round((p - before) * 100);
+  if (change === 0) return "";
+  return change > 0 ? `+${change}` : `−${-change}`;
+}
+
 // The position heatmap: one row per club, ordered by average finish under `model`, which
-// separates clubs that share a most likely position.
-function heatmap(forecast, model) {
+// separates clubs that share a most likely position. `root` leads from the page to the site's
+// root, for the club links. With `baseline`, another model in each club's forecast, the zone
+// columns also show the change from it.
+function heatmap(forecast, model, { root = "", baseline = null, caption = null } = {}) {
   const positions = forecast.clubs[0].forecast[model].positions.length;
+  const zoneWidth = baseline ? 6.5 : 4.5;
   const starts = new Set(
     forecast.zones.filter((z) => ZONE_CLASS[z.zone]).flatMap((z) => [z.first, z.last + 1]),
   );
@@ -221,14 +233,18 @@ function heatmap(forecast, model) {
       const classes = [z ? ZONE_CLASS[z.zone] : "", starts.has(place) ? "zone-start" : ""];
       return el(
         "th",
-        { scope: "col", class: classes.join(" ").trim() || null, style: { width: `${57.6 / positions}%` } },
+        {
+          scope: "col",
+          class: classes.join(" ").trim() || null,
+          style: { width: `${(75.6 - columns.length * zoneWidth) / positions}%` },
+        },
         place,
       );
     }),
     columns.map(([, label], i) =>
       el(
         "th",
-        { scope: "col", class: `num${i === 0 ? " zone-start" : ""}`, style: { width: "4.5%" } },
+        { scope: "col", class: `num${i === 0 ? " zone-start" : ""}`, style: { width: `${zoneWidth}%` } },
         label,
       ),
     ),
@@ -247,7 +263,7 @@ function heatmap(forecast, model) {
         p >= 0.05 ? Math.round(p * 100) : "",
       ),
     );
-    const name = el("a", { href: `clubs/${club.id}.html` }, club.short);
+    const name = el("a", { href: `${root}clubs/${club.id}.html` }, club.short);
     const row = el(
       "tr",
       {},
@@ -257,7 +273,18 @@ function heatmap(forecast, model) {
       el("td", { class: "num", style: { fontWeight: 600 } }, ordinal(f.most_likely)),
       cells,
       columns.map(([id], i) =>
-        el("td", { class: `num${i === 0 ? " zone-start" : ""}` }, percent(f.zones[id] ?? 0)),
+        el(
+          "td",
+          { class: `num${i === 0 ? " zone-start" : ""}` },
+          percent(f.zones[id] ?? 0),
+          baseline
+            ? el(
+                "span",
+                { class: "change" },
+                pointsChange(f.zones[id] ?? 0, club.forecast[baseline].zones[id] ?? 0),
+              )
+            : null,
+        ),
       ),
     );
     const paint = (colour) => {
@@ -272,14 +299,14 @@ function heatmap(forecast, model) {
     body.append(row);
   });
 
-  const label = MODELS.find((m) => m.id === model).label;
+  const label = caption ?? `Chance of each club finishing in each position, ${MODELS.find((m) => m.id === model).label}`;
   return el(
     "div",
     { class: "table-scroll" },
     el(
       "table",
       { class: "heatmap" },
-      el("caption", { class: "visually-hidden" }, `Chance of each club finishing in each position, ${label}`),
+      el("caption", { class: "visually-hidden" }, label),
       el("thead", {}, head),
       body,
     ),
@@ -581,6 +608,256 @@ export async function club(clubId, forecastUrl, detailsUrl) {
   document
     .getElementById("fixtures")
     .replaceChildren(expandable(details.fixtures[clubId], 6, fixtureRow(names)));
+}
+
+// Scenarios page ---------------------------------------------------------------------------
+
+// Below this effective sample size the readout warns that the chances are rough. The worker
+// stops reweighting below its own, lower threshold.
+const ROUGH_EFFECTIVE_SIZE = 1000;
+const OUTCOMES = ["Home", "Draw", "Away"];
+const EVIDENCE = [
+  {
+    id: "ratings",
+    label: "Update ratings",
+    note: "A result you set also changes how M1 rates both clubs, so it shifts their other fixtures too.",
+  },
+  {
+    id: "points",
+    label: "Points only",
+    note: "A result you set adds its points and goals, and nothing else changes: the clubs keep their current ratings.",
+  },
+];
+const SET_ONLY = "set";
+
+// A forecast entry like the ones in forecast.json, from one club's position chances.
+function forecastEntry(positions, zones) {
+  const p = Array.from(positions);
+  const sum = (first, last) => p.slice(first - 1, last).reduce((a, b) => a + b, 0);
+  return {
+    positions: p,
+    expected: p.reduce((a, x, i) => a + (i + 1) * x, 0),
+    // The highest position wins a tie, as in website.py.
+    most_likely: p.indexOf(Math.max(...p)) + 1,
+    zones: Object.fromEntries(zones.map((z) => [z.zone, sum(z.first, z.last)])),
+  };
+}
+
+// Points each club (in scenarios.json's order) gains from the results set.
+function pointsFromPicks(fixtures, picks, nClubs) {
+  const points = new Array(nClubs).fill(0);
+  fixtures.forEach((fixture, f) => {
+    if (picks[f] < 0) return;
+    points[fixture.home] += [3, 1, 0][picks[f]];
+    points[fixture.away] += [0, 1, 3][picks[f]];
+  });
+  return points;
+}
+
+// The forecast in the shape heatmap() takes, with the scenario's chances as the "scenario"
+// model and the chances with no results set as "baseline". Both are club-major arrays with
+// clubs in scenarios.json's order. Each club's points include `extraPoints` from the results set.
+function scenarioForecast(forecast, clubOrder, probabilities, baseline, extraPoints) {
+  const n = clubOrder.length;
+  const index = new Map(clubOrder.map((id, c) => [id, c]));
+  return {
+    zones: forecast.zones,
+    clubs: forecast.clubs.map((club) => {
+      const c = index.get(club.id);
+      return {
+        ...club,
+        points: club.points + extraPoints[c],
+        forecast: {
+          scenario: forecastEntry(probabilities.subarray(c * n, (c + 1) * n), forecast.zones),
+          baseline: forecastEntry(baseline.subarray(c * n, (c + 1) * n), forecast.zones),
+        },
+      };
+    }),
+  };
+}
+
+// A remaining fixture with a button for each outcome; pressing the pressed one clears it.
+function pickRow(fixture, index, clubs, picks, onPick) {
+  const home = clubs[fixture.home];
+  const away = clubs[fixture.away];
+  const buttons = OUTCOMES.map((label, outcome) =>
+    el(
+      "button",
+      {
+        type: "button",
+        "aria-pressed": String(picks[index] === outcome),
+        "aria-label": `${outcome === 1 ? "Draw" : `${outcome === 0 ? home.short : away.short} win`}, M1 chance ${percent(fixture.p[outcome])}`,
+      },
+      el("span", {}, label),
+      el("strong", {}, percent(fixture.p[outcome])),
+    ),
+  );
+  buttons.forEach((button, outcome) =>
+    button.addEventListener("click", () => {
+      const pick = picks[index] === outcome ? -1 : outcome;
+      buttons.forEach((b, o) => b.setAttribute("aria-pressed", String(o === pick)));
+      onPick(index, pick);
+    }),
+  );
+  return el(
+    "div",
+    { class: "fixture" },
+    el("span", { class: "when" }, shortDate(fixture.date)),
+    el("span", { class: "side home" }, el("span", { class: "name" }, home.short), disc(home)),
+    el("div", { class: "pick", role: "group", "aria-label": `${home.short} v ${away.short}` }, buttons),
+    el("span", { class: "side away" }, disc(away), el("span", { class: "name" }, away.short)),
+  );
+}
+
+function fixtureList(fixtures, clubs, picks, filter, onPick) {
+  const shown = fixtures
+    .map((fixture, index) => ({ fixture, index }))
+    .filter(({ fixture, index }) =>
+      filter === SET_ONLY
+        ? picks[index] >= 0
+        : !filter || clubs[fixture.home].id === filter || clubs[fixture.away].id === filter,
+    );
+  if (shown.length === 0) {
+    return el("p", { class: "note" }, filter === SET_ONLY ? "No results set yet." : "No fixtures left.");
+  }
+  return el(
+    "div",
+    { class: "fixture-list" },
+    shown.map(({ fixture, index }) => pickRow(fixture, index, clubs, picks, onPick)),
+  );
+}
+
+function effectiveSeasons(ess) {
+  return Math.round(ess).toLocaleString("en-NZ");
+}
+
+function scenarioStatus(result, setCount, evidence, nDraws) {
+  const all = nDraws.toLocaleString("en-NZ");
+  if (setCount === 0) return ["No results set, so this is M1's forecast replayed in your browser.", false];
+  if (!evidence) {
+    return [`Your results add their points and goals. Club ratings stay as they are, so all ${all} seasons count equally.`, false];
+  }
+  if (!result.evidence) {
+    return [
+      `Your results are so unlikely under M1 that only about ${effectiveSeasons(result.ess)} seasons' worth fit them, too few to update the ratings on. Showing points only instead.`,
+      true,
+    ];
+  }
+  const text = `Club ratings updated for your results. The chances rest on about ${effectiveSeasons(result.ess)} of the ${all} seasons.`;
+  return result.ess < ROUGH_EFFECTIVE_SIZE
+    ? [`${text} That's few enough to make them rougher than usual.`, true]
+    : [text, false];
+}
+
+export async function scenarios(forecastUrl, scenariosUrl) {
+  const [forecast, data] = await Promise.all([fetchJson(forecastUrl), fetchJson(scenariosUrl)]);
+  const byId = new Map(forecast.clubs.map((c) => [c.id, c]));
+  const clubs = data.clubs.map((id) => byId.get(id));
+  const picks = new Int8Array(data.fixtures.length).fill(-1);
+  let evidence = true;
+  let filter = "";
+  let baseline = null;
+  let nDraws = 0;
+  let busy = false;
+  let queued = false;
+
+  const summary = document.getElementById("scenario-summary");
+  const status = document.getElementById("scenario-status");
+  const table = document.getElementById("heatmap");
+  const list = document.getElementById("fixtures");
+  const setCount = () => picks.reduce((n, p) => n + (p >= 0), 0);
+
+  const worker = new Worker(new URL("./scenario-worker.js", import.meta.url), { type: "module" });
+  const run = () => {
+    if (!baseline) return;
+    if (busy) {
+      queued = true;
+      return;
+    }
+    busy = true;
+    status.textContent = "Simulating…";
+    worker.postMessage({ type: "run", fixed: Array.from(picks), evidence });
+  };
+  const show = (result) => {
+    const [text, warn] = scenarioStatus(result, setCount(), evidence, nDraws);
+    status.textContent = text;
+    status.classList.toggle("warn", warn);
+    const ess = evidence && result.evidence ? effectiveSeasons(result.ess) : effectiveSeasons(nDraws);
+    summary.replaceChildren(
+      el("div", { class: "tiles" }, tile("Results set", String(setCount())), tile("Seasons that count", ess)),
+    );
+    table.replaceChildren(
+      heatmap(
+        scenarioForecast(
+          forecast,
+          data.clubs,
+          result.probabilities,
+          baseline,
+          pointsFromPicks(data.fixtures, picks, data.clubs.length),
+        ),
+        "scenario",
+        {
+          root: "../",
+          baseline: "baseline",
+          caption: "Chance of each club finishing in each position with your results, M1",
+        },
+      ),
+    );
+  };
+  worker.addEventListener("message", ({ data: message }) => {
+    if (message.type === "ready") {
+      baseline = message.baseline;
+      nDraws = message.nDraws;
+      run();
+    } else if (message.type === "result") {
+      busy = false;
+      if (queued) {
+        queued = false;
+        run();
+      } else {
+        show(message);
+      }
+    } else if (message.type === "error") {
+      busy = false;
+      status.textContent = `The simulation failed: ${message.message}`;
+    }
+  });
+  worker.postMessage({ type: "load", scenarios: data, drawsUrl: new URL(data.draws, new URL(scenariosUrl, location.href)).href });
+
+  const onPick = (index, pick) => {
+    picks[index] = pick;
+    run();
+  };
+  const renderList = () => list.replaceChildren(fixtureList(data.fixtures, clubs, picks, filter, onPick));
+
+  const select = el(
+    "select",
+    { "aria-label": "Show fixtures for" },
+    el("option", { value: "" }, "All clubs"),
+    el("option", { value: SET_ONLY }, "Results you've set"),
+    [...clubs].sort((a, b) => a.name.localeCompare(b.name)).map((c) => el("option", { value: c.id }, c.name)),
+  );
+  select.addEventListener("change", () => {
+    filter = select.value;
+    renderList();
+  });
+  const clear = el("button", { type: "button", class: "more" }, "Clear all");
+  clear.addEventListener("click", () => {
+    picks.fill(-1);
+    renderList();
+    run();
+  });
+  document.getElementById("fixture-tools").replaceChildren(select, clear);
+  renderList();
+
+  const note = document.getElementById("evidence-note");
+  const evidenceToggle = toggle("Effect of a result", EVIDENCE, (id) => {
+    evidence = id === "ratings";
+    note.textContent = EVIDENCE.find((e) => e.id === id).note;
+    run();
+  });
+  document.getElementById("evidence-toggle").replaceChildren(evidenceToggle.element);
+  evidenceToggle.select(EVIDENCE[0].id);
 }
 
 // How it works page --------------------------------------------------------------------------
