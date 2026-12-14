@@ -43,6 +43,14 @@ from bayes_football.posterior_predictive import (
     replicate,
 )
 from bayes_football.posterior_predictive import check as posterior_check
+from bayes_football.prior_predictive import (
+    CANDIDATE_PRIORS,
+    N_CLUBS,
+    compare,
+    real_seasons,
+    season_metrics,
+    simulate_seasons,
+)
 from bayes_football.recovery import coverage_summary, recover
 from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS, SeasonState
 from bayes_football.website import PREVIEW_PORT, build_site, serve_site
@@ -239,6 +247,23 @@ def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAUL
             )
         )
     typer.echo(f"Chosen: {chosen}. Backtest written to {BACKTEST_DIR}")
+
+
+@app.command("prior-check")
+def prior_check(seed: Seed = DEFAULT_SEED) -> None:
+    """Compare M1's candidate priors with real seasons by simulating seasons from each."""
+    rng = np.random.default_rng(seed)
+    empty = np.zeros(0, dtype=np.int64)
+    prior_metrics = {}
+    for name, priors in CANDIDATE_PRIORS.items():
+        # With no matches the posterior is the prior, so this samples from the prior.
+        data = m1.stan_data(N_CLUBS, empty, empty, empty, empty, priors)
+        draws, _ = m1.sample(data, chains=4, warmup=1000, draws_per_chain=1000, seed=seed)
+        prior_metrics[name] = season_metrics(simulate_seasons(draws, rng))
+    played = warehouse.played_matches(warehouse.connect())
+    real = season_metrics(real_seasons(played, tuple(s.label for s in HISTORY_SEASONS)))
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, fmt_str_lengths=40):
+        typer.echo(compare(prior_metrics, real))
 
 
 @app.command()

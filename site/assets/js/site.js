@@ -1,5 +1,5 @@
 // The interactive parts of the forecast site. Each page's template calls one entry point,
-// home() or club(), which fetches the site's JSON data and draws into the page's containers.
+// home(), club() or howItWorks(), which fetches the site's JSON data and draws into the page's containers.
 // Static text (headings, the club header, legends) is rendered at build time by
 // src/bayes_football/website.py.
 //
@@ -138,27 +138,28 @@ async function fetchJson(url) {
   return response.json();
 }
 
-// Home page --------------------------------------------------------------------------------
-
-// A two-button switch between models; calls onChange with the selected model's id.
-function modelToggle(onChange) {
-  const buttons = MODELS.map((model) =>
-    el("button", { type: "button", "data-model": model.id }, model.label),
+// A row of buttons with one pressed, for options with an id and a label; calls onChange
+// with the selected option's id.
+function toggle(label, options, onChange) {
+  const buttons = options.map((option) =>
+    el("button", { type: "button", "data-option": option.id }, option.label),
   );
   const select = (id) => {
     for (const button of buttons) {
-      button.setAttribute("aria-pressed", String(button.dataset.model === id));
+      button.setAttribute("aria-pressed", String(button.dataset.option === id));
     }
     onChange(id);
   };
   for (const button of buttons) {
-    button.addEventListener("click", () => select(button.dataset.model));
+    button.addEventListener("click", () => select(button.dataset.option));
   }
   return {
-    element: el("div", { class: "toggle", role: "group", "aria-label": "Model" }, buttons),
+    element: el("div", { class: "toggle", role: "group", "aria-label": label }, buttons),
     select,
   };
 }
+
+// Home page --------------------------------------------------------------------------------
 
 function summaryTiles(forecast, model) {
   const top = (zoneId) =>
@@ -191,7 +192,8 @@ function paintCell(cell, p, colour) {
   cell.style.color = contrast(shown, dark) > contrast(shown, channels(CELL_TEXT)) ? BACKGROUND : CELL_TEXT;
 }
 
-// The position heatmap: one row per club, ordered by expected finish under `model`.
+// The position heatmap: one row per club, ordered by average finish under `model`, which
+// separates clubs that share a most likely position.
 function heatmap(forecast, model) {
   const positions = forecast.clubs[0].forecast[model].positions.length;
   const starts = new Set(
@@ -212,7 +214,7 @@ function heatmap(forecast, model) {
     el("th", { scope: "col", style: { width: "3%" } }, "#"),
     el("th", { scope: "col", class: "club", style: { width: "13%" } }, "Club"),
     el("th", { scope: "col", class: "num", style: { width: "4%" } }, "Pts"),
-    el("th", { scope: "col", class: "num", style: { width: "4.4%" } }, "Exp."),
+    el("th", { scope: "col", class: "num stacked", style: { width: "4.4%" } }, "Most", el("br"), "likely"),
     Array.from({ length: positions }, (_, i) => {
       const place = i + 1;
       const z = markedZone(forecast, place);
@@ -252,7 +254,7 @@ function heatmap(forecast, model) {
       el("td", { class: "rank" }, index + 1),
       el("th", { scope: "row", class: "club" }, el("div", { class: "club-cell" }, disc(club), name)),
       el("td", { class: "num", style: { color: SOFT } }, club.points),
-      el("td", { class: "num", style: { fontWeight: 600 } }, ordinal(Math.round(f.expected))),
+      el("td", { class: "num", style: { fontWeight: 600 } }, ordinal(f.most_likely)),
       cells,
       columns.map(([id], i) =>
         el("td", { class: `num${i === 0 ? " zone-start" : ""}` }, percent(f.zones[id] ?? 0)),
@@ -289,13 +291,13 @@ export async function home(dataUrl) {
   const summary = document.getElementById("summary");
   const note = document.getElementById("model-note");
   const table = document.getElementById("heatmap");
-  const toggle = modelToggle((model) => {
+  const models = toggle("Model", MODELS, (model) => {
     summary.replaceChildren(summaryTiles(forecast, model));
     note.textContent = MODELS.find((m) => m.id === model).note;
     table.replaceChildren(heatmap(forecast, model));
   });
-  document.getElementById("model-toggle").replaceChildren(toggle.element);
-  toggle.select(MODELS[0].id);
+  document.getElementById("model-toggle").replaceChildren(models.element);
+  models.select(MODELS[0].id);
 }
 
 // Club page --------------------------------------------------------------------------------
@@ -450,4 +452,544 @@ export async function club(clubId, forecastUrl, detailsUrl) {
   document
     .getElementById("fixtures")
     .replaceChildren(expandable(details.fixtures[clubId], 6, fixtureRow(names)));
+}
+
+// How it works page --------------------------------------------------------------------------
+
+// Typeset the page's maths, which the build leaves as TeX in .math elements. KaTeX loads only
+// on this page.
+async function typesetMaths() {
+  await import("../katex/katex.min.js");
+  const katex = globalThis.katex;
+  for (const node of document.querySelectorAll(".math")) {
+    katex.render(node.textContent.trim(), node, {
+      displayMode: node.classList.contains("block"),
+      throwOnError: false,
+    });
+  }
+}
+
+// The Bayes update example: one club's scoring rate, with a gamma prior and Poisson goals.
+const PRIOR_COLOUR = "#8a919c";
+const DATA_COLOUR = "#6fa8dc";
+const POSTERIOR_COLOUR = "#f5b83d";
+// Rates shown on the curve chart; densities are computed further out so intervals stay right.
+const RATE_SHOWN = 3.5;
+const RATE_GRID = Array.from({ length: 1200 }, (_, i) => (i + 1) * 0.005);
+
+// Natural log of the gamma function, by the Lanczos approximation (g = 7, nine terms).
+const LANCZOS = [
+  0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+  -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6,
+  1.5056327351493116e-7,
+];
+function logGamma(x) {
+  if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - logGamma(1 - x);
+  const z = x - 1;
+  const t = z + 7.5;
+  let sum = LANCZOS[0];
+  for (let i = 1; i < LANCZOS.length; i++) sum += LANCZOS[i] / (z + i);
+  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(sum);
+}
+
+// The Gamma(shape, rate) density at each rate in RATE_GRID.
+function gammaDensity(shape, rate) {
+  const logScale = shape * Math.log(rate) - logGamma(shape);
+  return RATE_GRID.map((x) => Math.exp(logScale + (shape - 1) * Math.log(x) - rate * x));
+}
+
+// The p quantile of a density on the evenly spaced RATE_GRID. Each grid point stands for
+// the cell of width `step` around it; the quantile is interpolated within its cell.
+function quantile(density, p) {
+  const step = RATE_GRID[1] - RATE_GRID[0];
+  const total = density.reduce((a, b) => a + b, 0);
+  let cumulative = 0;
+  for (let i = 0; i < RATE_GRID.length; i++) {
+    const share = density[i] / total;
+    if (cumulative + share >= p) return RATE_GRID[i] - step / 2 + ((p - cumulative) / share) * step;
+    cumulative += share;
+  }
+  return RATE_GRID.at(-1);
+}
+
+// The 90% range: the 5% and 95% quantiles.
+function interval(density) {
+  return [quantile(density, 0.05), quantile(density, 0.95)];
+}
+
+// After n games with G goals, a Gamma(a, b) prior becomes Gamma(a + G, b + n).
+function posterior(prior, goals, n) {
+  const scored = goals.slice(0, n).reduce((a, b) => a + b, 0);
+  return { shape: prior.shape + scored, rate: prior.rate + n, scored };
+}
+
+function rateSlider({ label, min, max, step, value, format }) {
+  const input = el("input", { type: "range", min, max, step, value });
+  const output = el("output", {}, format(Number(value)));
+  input.addEventListener("input", () => {
+    output.textContent = format(Number(input.value));
+  });
+  return { input, element: el("label", { class: "slider" }, el("span", {}, label), input, output) };
+}
+
+function curveChart(curves, seasonRate, width) {
+  const shown = (curve) =>
+    RATE_GRID.map((x, i) => ({ x, y: curve.density[i], name: curve.name })).filter(
+      (d) => d.x <= RATE_SHOWN,
+    );
+  const peak = Math.max(...curves.filter((c) => c.scale).flatMap((c) => c.density));
+  return Plot.plot({
+    style: PLOT_STYLE,
+    width,
+    height: 270,
+    marginLeft: 8,
+    marginRight: 8,
+    marginBottom: 44,
+    ariaLabel: "Prior, data and posterior for the scoring rate",
+    x: {
+      domain: [0, RATE_SHOWN],
+      label: "Goals per game",
+      labelAnchor: "center",
+      labelArrow: "none",
+      labelOffset: 38,
+    },
+    y: { axis: null, domain: [0, peak * 1.12] },
+    marks: [
+      Plot.ruleX([seasonRate], { stroke: SOFT, strokeDasharray: "2,3", strokeOpacity: 0.7 }),
+      Plot.text([seasonRate], {
+        x: (d) => d,
+        frameAnchor: "top",
+        text: () => `Season rate ${seasonRate.toFixed(2)}`,
+        dx: 6,
+        textAnchor: "start",
+        fill: SOFT,
+        fontSize: 11,
+      }),
+      ...curves.map((curve) =>
+        curve.fill
+          ? Plot.areaY(shown(curve), { x: "x", y: "y", fill: curve.colour, fillOpacity: 0.18, clip: true })
+          : null,
+      ),
+      ...curves.map((curve) =>
+        Plot.lineY(shown(curve), {
+          x: "x",
+          y: "y",
+          stroke: curve.colour,
+          strokeWidth: curve.fill ? 2.5 : 1.75,
+          strokeDasharray: curve.dash,
+          clip: true,
+        }),
+      ),
+    ],
+  });
+}
+
+function seasonChart(prior, goals, n, seasonRate, width) {
+  const path = goals.map((_, i) => i).concat(goals.length).map((games) => {
+    const post = posterior(prior, goals, games);
+    const [low, high] = interval(gammaDensity(post.shape, post.rate));
+    return { games, mean: post.shape / post.rate, low, high, raw: games ? post.scored / games : null };
+  });
+  const current = path[n];
+  return Plot.plot({
+    style: PLOT_STYLE,
+    width,
+    height: 260,
+    marginTop: 30,
+    marginLeft: 36,
+    marginRight: 8,
+    marginBottom: 44,
+    ariaLabel: "The estimate after each game of the season",
+    ariaDescription: `After ${n} games the estimate is ${current.mean.toFixed(2)} goals a game.`,
+    x: {
+      domain: [0, goals.length],
+      label: "Games seen",
+      labelAnchor: "center",
+      labelArrow: "none",
+      labelOffset: 38,
+    },
+    y: { domain: [0, 3], label: "Goals per game", labelArrow: "none", ticks: 4, grid: true },
+    marks: [
+      Plot.ruleY([seasonRate], { stroke: SOFT, strokeDasharray: "2,3", strokeOpacity: 0.7 }),
+      Plot.areaY(path, { x: "games", y1: "low", y2: "high", fill: POSTERIOR_COLOUR, fillOpacity: 0.18, curve: "step-after" }),
+      Plot.lineY(path.filter((d) => d.raw !== null), { x: "games", y: "raw", stroke: DATA_COLOUR, strokeWidth: 1.5, curve: "step-after" }),
+      Plot.lineY(path, { x: "games", y: "mean", stroke: POSTERIOR_COLOUR, strokeWidth: 2.5, curve: "step-after" }),
+      Plot.ruleX([n], { stroke: "#eef0f3", strokeOpacity: 0.5 }),
+      Plot.dot([current], { x: "games", y: "mean", r: 4, fill: POSTERIOR_COLOUR, stroke: BACKGROUND }),
+    ],
+  });
+}
+
+function legendKey(items) {
+  return el(
+    "div",
+    { class: "chart-key" },
+    items.map(([colour, text, dashed]) =>
+      el("span", {}, el("i", { class: dashed ? "dashed" : "", style: { borderColor: colour } }), text),
+    ),
+  );
+}
+
+function bayesUpdate(container, example) {
+  const goals = example.games.map((g) => g.goals);
+  const seasonRate = goals.reduce((a, b) => a + b, 0) / goals.length;
+  const defaults = { n: 10, mean: example.prior.shape / example.prior.rate, games: example.prior.rate };
+  const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+  const matches = rateSlider({ label: "Games seen", min: 0, max: goals.length, step: 1, value: defaults.n, format: (v) => v });
+  const mean = rateSlider({ label: "Prior's best guess", min: 0.5, max: 2.5, step: "any", value: defaults.mean, format: (v) => `${v.toFixed(2)} a game` });
+  const weight = rateSlider({ label: "Prior's weight", min: 1, max: 40, step: "any", value: defaults.games, format: (v) => `${v.toFixed(1)} games` });
+  const reset = el("button", { type: "button", class: "more" }, "Reset to M1's prior");
+  const readout = el("p", { class: "readout", "aria-live": "polite" });
+  const curves = el("div");
+  const season = el("div");
+
+  const draw = () => {
+    const n = Number(matches.input.value);
+    const strength = Number(weight.input.value);
+    const prior = { shape: Number(mean.input.value) * strength, rate: strength };
+    const post = posterior(prior, goals, n);
+    const postDensity = gammaDensity(post.shape, post.rate);
+    const [low, high] = interval(postDensity);
+    const width = container.clientWidth - 2;
+    const shown = [
+      { name: "Prior", colour: PRIOR_COLOUR, dash: "5,4", density: gammaDensity(prior.shape, prior.rate) },
+      n > 0 && { name: "Data", colour: DATA_COLOUR, density: gammaDensity(post.scored + 1, n), scale: true },
+      { name: "Posterior", colour: POSTERIOR_COLOUR, fill: true, density: postDensity, scale: true },
+    ].filter(Boolean);
+    curves.replaceChildren(curveChart(shown, seasonRate, width));
+    season.replaceChildren(seasonChart(prior, goals, n, seasonRate, width));
+    const latest = n ? example.games[n - 1] : null;
+    readout.replaceChildren(
+      n
+        ? `After ${plural(n, "game")} (latest: ${latest.goals} ${latest.venue === "H" ? "v" : "at"} ${latest.opponent}), ${example.club} had scored ${plural(post.scored, "goal")}, ${(post.scored / n).toFixed(2)} a game. `
+        : "Before the season, only the prior. ",
+      el("strong", {}, `Estimate: ${(post.shape / post.rate).toFixed(2)} goals a game`),
+      `, 90% range ${low.toFixed(2)} to ${high.toFixed(2)}.`,
+    );
+  };
+
+  for (const slider of [matches, mean, weight]) slider.input.addEventListener("input", draw);
+  reset.addEventListener("click", () => {
+    for (const [slider, value] of [[matches, defaults.n], [mean, defaults.mean], [weight, defaults.games]]) {
+      slider.input.value = value;
+      slider.input.dispatchEvent(new Event("input"));
+    }
+  });
+
+  container.replaceChildren(
+    el("div", { class: "sliders" }, matches.element, mean.element, weight.element),
+    readout,
+    legendKey([
+      [PRIOR_COLOUR, "Prior", true],
+      [DATA_COLOUR, "Data alone"],
+      [POSTERIOR_COLOUR, "Posterior"],
+      [SOFT, `Rate over the whole season`, true],
+    ]),
+    curves,
+    el("h3", { class: "chart-title" }, "The estimate, game by game"),
+    season,
+    el("figcaption", {}, `${example.club}, Championship ${example.season}. The shaded band is the posterior's 90% range; the blue line is goals per game so far.`, " ", reset),
+  );
+  draw();
+}
+
+// The sampler example: a Metropolis sampler on the Bayes example's posterior after
+// SAMPLER_GAMES games, where the exact answer is known. The chain starts far from the
+// posterior so that warm-up has something to do.
+const SAMPLER_GAMES = 10;
+const SAMPLER_START = 2.4;
+const SAMPLER_WARMUP = 200;
+const SAMPLER_KEPT = 5000;
+const SAMPLER_PER_FRAME = 6;
+// Rates shown on the histogram, and on the chain's chart, which leaves room above the start
+// for proposals.
+const SAMPLER_SHOWN = 2.5;
+const SAMPLER_TRACE_TOP = 3;
+const SAMPLER_BIN = 0.05;
+// Recomputing the effective sample size is quadratic in the worst case, so while the chain
+// runs it is refreshed at most this often (milliseconds).
+const ESS_REFRESH = 250;
+const STEP_SIZES = [
+  { id: "small", label: "Small", size: 0.02 },
+  { id: "medium", label: "Medium", size: 0.3 },
+  { id: "large", label: "Large", size: 3 },
+];
+
+// A standard normal draw, by the Box-Muller transform.
+function standardNormal() {
+  return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+}
+
+// How many independent draws a chain's correlated draws are worth: the chain's length
+// divided by its autocorrelation time, which sums the autocorrelations in pairs until a
+// pair is no longer positive (Geyer's initial positive sequence).
+function effectiveSize(draws) {
+  const n = draws.length;
+  const mean = draws.reduce((a, b) => a + b, 0) / n;
+  const centred = draws.map((d) => d - mean);
+  const variance = centred.reduce((a, c) => a + c * c, 0) / n;
+  if (n < 4) return n;
+  if (variance === 0) return 1;
+  const autocorrelation = (lag) => {
+    let sum = 0;
+    for (let t = 0; t + lag < n; t++) sum += centred[t] * centred[t + lag];
+    return sum / (n * variance);
+  };
+  let time = -1;
+  for (let k = 0; 2 * k + 1 < n; k++) {
+    const pair = autocorrelation(2 * k) + autocorrelation(2 * k + 1);
+    if (pair <= 0) break;
+    time += 2 * pair;
+  }
+  return Math.min(n, n / time);
+}
+
+function traceChart(chain, proposal, width) {
+  const points = chain.map((value, i) => ({ i, value }));
+  return Plot.plot({
+    style: PLOT_STYLE,
+    width,
+    height: 220,
+    marginTop: 26,
+    marginLeft: 36,
+    marginRight: 18,
+    marginBottom: 44,
+    ariaLabel: "The chain's value at each iteration",
+    x: {
+      domain: [0, Math.max(300, chain.length - 1)],
+      label: "Iteration",
+      labelAnchor: "center",
+      labelArrow: "none",
+      labelOffset: 38,
+    },
+    y: { domain: [0, SAMPLER_TRACE_TOP], label: "Goals per game", labelArrow: "none", ticks: 6, grid: true },
+    marks: [
+      Plot.ruleX([SAMPLER_WARMUP], { stroke: SOFT, strokeDasharray: "2,3", strokeOpacity: 0.7 }),
+      Plot.text([SAMPLER_WARMUP], {
+        x: (d) => d,
+        frameAnchor: "bottom",
+        text: () => "Warm-up ends",
+        dx: 5,
+        dy: -6,
+        textAnchor: "start",
+        fill: SOFT,
+        fontSize: 11,
+      }),
+      Plot.lineY(points.slice(0, SAMPLER_WARMUP + 1), { x: "i", y: "value", stroke: PRIOR_COLOUR, strokeWidth: 1.25 }),
+      Plot.lineY(points.slice(SAMPLER_WARMUP), { x: "i", y: "value", stroke: POSTERIOR_COLOUR, strokeWidth: 1 }),
+      proposal
+        ? Plot.dot([proposal], {
+            x: "i",
+            y: "to",
+            r: 4.5,
+            stroke: DATA_COLOUR,
+            strokeWidth: 2,
+            fill: proposal.moved ? DATA_COLOUR : "none",
+            clip: true,
+          })
+        : null,
+    ],
+  });
+}
+
+function histogramChart(kept, exact, width) {
+  const bins = Array.from({ length: Math.round(SAMPLER_SHOWN / SAMPLER_BIN) }, (_, i) => ({
+    x1: i * SAMPLER_BIN,
+    x2: (i + 1) * SAMPLER_BIN,
+    count: 0,
+  }));
+  for (const value of kept) {
+    const bin = bins[Math.floor(value / SAMPLER_BIN)];
+    if (bin) bin.count += 1;
+  }
+  for (const bin of bins) bin.density = kept.length ? bin.count / (kept.length * SAMPLER_BIN) : 0;
+  const curve = RATE_GRID.map((x, i) => ({ x, y: exact[i] })).filter((d) => d.x <= SAMPLER_SHOWN);
+  const peak = Math.max(...curve.map((d) => d.y), ...bins.map((b) => b.density));
+  return Plot.plot({
+    style: PLOT_STYLE,
+    width,
+    height: 220,
+    marginLeft: 8,
+    marginRight: 8,
+    marginBottom: 44,
+    ariaLabel: "Histogram of the kept draws against the exact posterior",
+    x: {
+      domain: [0, SAMPLER_SHOWN],
+      label: "Goals per game",
+      labelAnchor: "center",
+      labelArrow: "none",
+      labelOffset: 38,
+    },
+    y: { axis: null, domain: [0, peak * 1.08] },
+    marks: [
+      Plot.rectY(bins, { x1: "x1", x2: "x2", y: "density", fill: POSTERIOR_COLOUR, fillOpacity: 0.55, insetLeft: 0.5, insetRight: 0.5 }),
+      Plot.lineY(curve, { x: "x", y: "y", stroke: SOFT, strokeWidth: 2 }),
+    ],
+  });
+}
+
+function samplerDemo(container, example) {
+  const goals = example.games.map((g) => g.goals);
+  const target = posterior(example.prior, goals, SAMPLER_GAMES);
+  const exact = gammaDensity(target.shape, target.rate);
+  const [exactLow, exactHigh] = interval(exact);
+  const logDensity = (x) => (x > 0 ? (target.shape - 1) * Math.log(x) - target.rate * x : -Infinity);
+  const total = SAMPLER_WARMUP + SAMPLER_KEPT;
+  const rate = (x) => x.toFixed(2);
+
+  let stepSize;
+  let chain;
+  let moves;
+  let proposal;
+  let ess;
+  let essTime;
+  let playing = false;
+  let frame;
+
+  const play = el("button", { type: "button", class: "more" }, "Play");
+  const step = el("button", { type: "button", class: "more" }, "One step");
+  const reset = el("button", { type: "button", class: "more" }, "Reset");
+  const readout = el("p", { class: "readout", "aria-live": "polite" });
+  const trace = el("div");
+  const histogram = el("div");
+  const finished = () => chain.length - 1 >= total;
+
+  // One Metropolis iteration: propose a nearby value and move there with chance equal to
+  // its plausibility relative to the current value (always, if it is more plausible).
+  const advance = () => {
+    const from = chain.at(-1);
+    const to = from + stepSize * standardNormal();
+    const ratio = Math.exp(logDensity(to) - logDensity(from));
+    const moved = Math.random() < ratio;
+    if (moved) moves += 1;
+    chain.push(moved ? to : from);
+    return { i: chain.length - 1, from, to, ratio, moved };
+  };
+
+  const describeProposal = ({ from, to, ratio, moved }) => {
+    if (to <= 0) return `Proposed ${rate(to)}, an impossible rate, so the chain stayed at ${rate(from)}. `;
+    if (ratio >= 1) return `Proposed ${rate(to)} from ${rate(from)}. It's more plausible, so the chain moved. `;
+    const chance = ratio < 0.005 ? "less than 1%" : percent(ratio);
+    return `Proposed ${rate(to)} from ${rate(from)}. It's ${chance} as plausible, so the chain moves there ${chance} of the time. This time it ${moved ? "moved" : "stayed"}. `;
+  };
+
+  const describe = () => {
+    const iterations = chain.length - 1;
+    const parts = proposal ? [describeProposal(proposal)] : [];
+    if (iterations === 0) {
+      parts.push(`The chain starts at ${rate(SAMPLER_START)} goals a game.`);
+    } else if (iterations <= SAMPLER_WARMUP) {
+      parts.push(`Warm-up: ${iterations} of ${SAMPLER_WARMUP} iterations, now at ${rate(chain.at(-1))} goals a game.`);
+    } else {
+      const kept = chain.slice(SAMPLER_WARMUP + 1);
+      const sorted = kept.toSorted((a, b) => a - b);
+      const at = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+      const mean = kept.reduce((a, b) => a + b, 0) / kept.length;
+      parts.push(
+        `${kept.length.toLocaleString("en-NZ")} draws kept, worth about ${Math.round(ess).toLocaleString("en-NZ")} independent ones. `,
+        el("strong", {}, `Mean ${rate(mean)} goals a game`),
+        `, 90% range ${rate(at(0.05))} to ${rate(at(0.95))}. Exact: ${rate(target.shape / target.rate)}, ${rate(exactLow)} to ${rate(exactHigh)}.`,
+      );
+    }
+    if (iterations > 0) parts.push(` The chain moved on ${percent(moves / iterations)} of iterations.`);
+    return parts;
+  };
+
+  const render = () => {
+    const kept = chain.slice(SAMPLER_WARMUP + 1);
+    const now = performance.now();
+    if (kept.length && (!playing || finished() || now - essTime > ESS_REFRESH)) {
+      ess = effectiveSize(kept);
+      essTime = now;
+    }
+    const width = container.clientWidth - 2;
+    trace.replaceChildren(traceChart(chain, proposal, width));
+    histogram.replaceChildren(histogramChart(kept, exact, width));
+    readout.replaceChildren(...describe());
+  };
+
+  const pause = () => {
+    playing = false;
+    cancelAnimationFrame(frame);
+    play.textContent = "Play";
+    readout.setAttribute("aria-live", "polite");
+  };
+
+  const restart = () => {
+    chain = [SAMPLER_START];
+    moves = 0;
+    proposal = null;
+    ess = 0;
+    essTime = 0;
+    render();
+  };
+
+  const tick = () => {
+    for (let k = 0; k < SAMPLER_PER_FRAME && !finished(); k++) advance();
+    if (finished()) pause();
+    render();
+    if (playing) frame = requestAnimationFrame(tick);
+  };
+
+  const start = () => {
+    if (finished()) restart();
+    proposal = null;
+    playing = true;
+    play.textContent = "Pause";
+    // The readout changes every frame while the chain runs; announce it only when paused.
+    readout.setAttribute("aria-live", "off");
+    frame = requestAnimationFrame(tick);
+  };
+
+  const sizes = toggle("Step size", STEP_SIZES, (id) => {
+    const wasPlaying = playing;
+    pause();
+    stepSize = STEP_SIZES.find((s) => s.id === id).size;
+    restart();
+    if (wasPlaying) start();
+  });
+
+  play.addEventListener("click", () => (playing ? pause() : start()));
+  step.addEventListener("click", () => {
+    pause();
+    if (finished()) restart();
+    proposal = advance();
+    render();
+  });
+  reset.addEventListener("click", () => {
+    pause();
+    restart();
+  });
+
+  container.replaceChildren(
+    el(
+      "div",
+      { class: "sampler-controls" },
+      el("div", { class: "control" }, el("span", {}, "Step size"), sizes.element),
+      el("div", { class: "buttons" }, play, step, reset),
+    ),
+    readout,
+    legendKey([
+      [PRIOR_COLOUR, "Warm-up"],
+      [POSTERIOR_COLOUR, "Kept draws"],
+      [SOFT, "Exact posterior"],
+    ]),
+    el("h3", { class: "chart-title" }, "The chain"),
+    trace,
+    el("h3", { class: "chart-title" }, "The kept draws"),
+    histogram,
+    el(
+      "figcaption",
+      {},
+      `A Metropolis sampler on ${example.club}'s scoring rate after their first ${SAMPLER_GAMES} games of ${example.season}, with M1's prior. ${SAMPLER_KEPT.toLocaleString("en-NZ")} draws are kept after ${SAMPLER_WARMUP} warm-up iterations.`,
+    ),
+  );
+  sizes.select(STEP_SIZES[1].id);
+}
+
+export async function howItWorks(dataUrl) {
+  const [example] = await Promise.all([fetchJson(dataUrl), typesetMaths()]);
+  bayesUpdate(document.getElementById("bayes-update"), example);
+  samplerDemo(document.getElementById("sampler"), example);
 }

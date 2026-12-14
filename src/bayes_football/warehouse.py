@@ -83,6 +83,18 @@ def current_clubs(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     )
 
 
+def team_names(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    """Every club in the team map with its full and short names, from `marts.dim_teams`."""
+    return _query(
+        con,
+        """
+        select team_id, team_name, short_name
+        from marts.dim_teams
+        order by team_id
+        """,
+    )
+
+
 def standings(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     """Each season's league table so far, deductions applied, from `marts.fct_standings`."""
     return _query(

@@ -1,5 +1,7 @@
 """Tests for M1's data preparation and draws (no Stan sampling)."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -129,3 +131,13 @@ def test_every_keeps_every_nth_draw() -> None:
     assert thinned.intercept.tolist() == [0.0, 2.0, 4.0]
     assert thinned.attack.tolist() == [[0.0, 1.0], [4.0, 5.0], [8.0, 9.0]]
     assert thinned.n_draws == 3
+
+
+def test_scoring_rate_prior_matches_the_attack_priors_spread() -> None:
+    priors = m1.Priors(0.0, 0.5, 0.2, 0.2, 0.25, 0.25)
+    shape, rate = m1.scoring_rate_prior(1.3, priors)
+    # Mean at the league rate; coefficient of variation 1/sqrt(shape) equals the lognormal's.
+    assert shape / rate == pytest.approx(1.3)
+    assert 1 / math.sqrt(shape) == pytest.approx(math.sqrt(math.exp(0.25**2) - 1))
+    # A spread of 0.25 on the log scale is worth about 12 games at 1.3 goals a game.
+    assert rate == pytest.approx(11.93, abs=0.01)

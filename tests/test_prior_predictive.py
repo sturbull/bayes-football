@@ -40,12 +40,20 @@ def test_season_metrics_on_a_known_season() -> None:
     assert metrics["draw"][0] == pytest.approx(1 / 6)
     assert metrics["home_away_goal_ratio"][0] == pytest.approx(10 / 5)
     assert metrics["share_side_5plus"][0] == pytest.approx(1 / 6)
+    assert metrics["share_10plus"][0] == 0
     assert metrics["max_side_goals"][0] == 5
     assert metrics["top_points"][0] == 12
     # Club 1: a draw and a 5-0 defeat; club 2: the same draw and the 5-0 win.
     assert metrics["bottom_points"][0] == 1
     assert metrics["best_attack"][0] == pytest.approx(8 / 4)
     assert metrics["worst_attack"][0] == pytest.approx(1 / 4)
+
+
+def test_share_10plus_counts_both_sides_goals() -> None:
+    home, away = round_robin(2)
+    results = SeasonResults(2, home, away, np.array([[6, 9]]), np.array([[4, 0]]))
+    # 6-4 has ten goals; 9-0 has nine.
+    assert season_metrics(results)["share_10plus"][0] == pytest.approx(1 / 2)
 
 
 def test_simulate_seasons_follows_the_rates() -> None:
