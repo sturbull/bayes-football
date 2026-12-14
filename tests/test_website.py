@@ -141,6 +141,7 @@ def test_forecast_payload_combines_table_and_forecasts() -> None:
     assert alpha["forecast"]["m1"] == {
         "positions": [0.25, 0.75],
         "expected": 1.75,
+        "most_likely": 2,
         "zones": {"champions": 0.25},
     }
     assert alpha["forecast"]["m0"]["zones"] == {}
@@ -275,7 +276,12 @@ def _site_club(team: str, name: str, positions: list[float]) -> dict[str, Any]:
         "points": 22,
         "goal_difference": -6,
         "forecast": {
-            "m1": {"positions": positions, "expected": 16.6, "zones": {"relegation": 0.08}},
+            "m1": {
+                "positions": positions,
+                "expected": 16.6,
+                "most_likely": 9,
+                "zones": {"relegation": 0.08},
+            },
         },
     }
 
@@ -296,7 +302,8 @@ def test_club_summary_adds_up_play_off_chances() -> None:
     summary = club_summary(_site_club("millwall", "Millwall", positions), {"zones": ZONES})
     assert summary == {
         "standing": "2nd · 22 pts from 20 games · goal difference −6",
-        "expected": "17th",
+        "most_likely": "9th",
+        "average": "16.6",
         "play_offs": "3%",
         "relegation": "8%",
     }

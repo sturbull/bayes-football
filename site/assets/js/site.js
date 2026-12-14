@@ -192,7 +192,8 @@ function paintCell(cell, p, colour) {
   cell.style.color = contrast(shown, dark) > contrast(shown, channels(CELL_TEXT)) ? BACKGROUND : CELL_TEXT;
 }
 
-// The position heatmap: one row per club, ordered by expected finish under `model`.
+// The position heatmap: one row per club, ordered by average finish under `model`, which
+// separates clubs that share a most likely position.
 function heatmap(forecast, model) {
   const positions = forecast.clubs[0].forecast[model].positions.length;
   const starts = new Set(
@@ -213,7 +214,7 @@ function heatmap(forecast, model) {
     el("th", { scope: "col", style: { width: "3%" } }, "#"),
     el("th", { scope: "col", class: "club", style: { width: "13%" } }, "Club"),
     el("th", { scope: "col", class: "num", style: { width: "4%" } }, "Pts"),
-    el("th", { scope: "col", class: "num", style: { width: "4.4%" } }, "Exp."),
+    el("th", { scope: "col", class: "num stacked", style: { width: "4.4%" } }, "Most", el("br"), "likely"),
     Array.from({ length: positions }, (_, i) => {
       const place = i + 1;
       const z = markedZone(forecast, place);
@@ -253,7 +254,7 @@ function heatmap(forecast, model) {
       el("td", { class: "rank" }, index + 1),
       el("th", { scope: "row", class: "club" }, el("div", { class: "club-cell" }, disc(club), name)),
       el("td", { class: "num", style: { color: SOFT } }, club.points),
-      el("td", { class: "num", style: { fontWeight: 600 } }, ordinal(Math.round(f.expected))),
+      el("td", { class: "num", style: { fontWeight: 600 } }, ordinal(f.most_likely)),
       cells,
       columns.map(([id], i) =>
         el("td", { class: `num${i === 0 ? " zone-start" : ""}` }, percent(f.zones[id] ?? 0)),

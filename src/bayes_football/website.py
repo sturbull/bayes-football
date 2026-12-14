@@ -141,9 +141,12 @@ def forecast_payload(
                 .to_list()
             )
             expected = sum(place * p for place, p in enumerate(probabilities, start=1))
+            # The highest position wins a tie for the most likely.
+            most_likely = max(range(len(probabilities)), key=probabilities.__getitem__) + 1
             forecasts[model] = {
                 "positions": [round(p, DECIMALS) for p in probabilities],
                 "expected": round(expected, 2),
+                "most_likely": most_likely,
                 "zones": {
                     zone["zone"]: round(zone["probability"], DECIMALS)
                     for zone in zones.filter(model=model, team_id=team).iter_rows(named=True)
@@ -336,7 +339,8 @@ def club_summary(club: dict[str, Any], forecast: dict[str, Any]) -> dict[str, st
             f"{ordinal(club['position'])} · {club['points']} pts from {club['played']} games"
             f" · goal difference {signed(club['goal_difference'])}"
         ),
-        "expected": ordinal(round(m1["expected"])),
+        "most_likely": ordinal(m1["most_likely"]),
+        "average": f"{m1['expected']:.1f}",
         "play_offs": percent(sum(m1["positions"][:last_play_off])),
         "relegation": percent(relegation) if relegation > 0 else "0%",
     }
