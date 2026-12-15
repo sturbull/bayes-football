@@ -21,6 +21,7 @@
       <a href="{{ root }}scenarios/index.html"{% if section == "scenarios" %} aria-current="page"{% endif %}>Scenarios</a>
       <a href="{{ root }}how-it-works/index.html"{% if section == "how-it-works" %} aria-current="page"{% endif %}>How it works</a>
       <a href="{{ root }}model-log/index.html"{% if section == "model-log" %} aria-current="page"{% endif %}>Model log</a>
+      {% if dbt_docs %}<a href="{{ root }}dbt-docs/index.html">Data pipeline</a>{% endif %}
       <a href="https://github.com/sturbull/bayes-football">Code</a>
     </nav>
   </div>

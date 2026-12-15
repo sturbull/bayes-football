@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import date
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import cmdstanpy
 import duckdb
@@ -26,10 +26,12 @@ from bayes_football.config import (
     CHECKS_DIR,
     CURRENT_SEASON,
     DBT_DIR,
+    DBT_DOCS_PAGE,
     HISTORY_SEASONS,
     LATEST_DIR,
     RECOVERY_DIR,
     SITE_BUILD_DIR,
+    SNAPSHOTS_DIR,
     WAREHOUSE_PATH,
 )
 from bayes_football.docs_check import find_gaps
@@ -63,6 +65,7 @@ from bayes_football.prior_predictive import (
 )
 from bayes_football.recovery import coverage_summary, recover
 from bayes_football.simulate import DEFAULT_SEED, DEFAULT_SIMULATIONS, SeasonState
+from bayes_football.updates import manifest, results_changed, write_snapshot
 from bayes_football.website import PREVIEW_PORT, build_site, serve_site
 
 app = typer.Typer(no_args_is_help=True, help="Forecast the final EFL Championship table.")
@@ -126,7 +129,7 @@ def transform() -> None:
 def docs() -> None:
     """Generate the static dbt docs site (one self-contained HTML file)."""
     run_dbt(["docs", "generate", "--static"])
-    typer.echo(f"dbt docs written to {DBT_DIR / 'target' / 'static_index.html'}")
+    typer.echo(f"dbt docs written to {DBT_DOCS_PAGE}")
 
 
 @app.command("docs-check")
@@ -242,6 +245,38 @@ def history(
         f"{wanted.height} readings and {live['match_id'].n_unique()} scored matches for "
         f"{season} written to {LATEST_DIR}"
     )
+
+
+def _current_manifest(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
+    """What a forecast made now would be made from: see `updates.manifest`."""
+    season = CURRENT_SEASON.label
+    return manifest(
+        season,
+        warehouse.played_matches(con).filter(season=season),
+        warehouse.points_deductions(con).filter(season=season),
+    )
+
+
+@app.command("results-changed")
+def results_changed_command() -> None:
+    """Print true if this season's results or deductions have changed since the last update.
+
+    Compares the warehouse with outputs/latest/manifest.json. The update workflow refits the
+    models only when this prints true.
+    """
+    changed = results_changed(_current_manifest(warehouse.connect()), LATEST_DIR)
+    typer.echo("true" if changed else "false")
+
+
+@app.command()
+def snapshot() -> None:
+    """Copy the latest forecast's summary to outputs/snapshots/ and record it as up to date.
+
+    Run after fit and simulate. Writes outputs/latest/manifest.json, so results-changed then
+    prints false until the results change again.
+    """
+    folder = write_snapshot(_current_manifest(warehouse.connect()), LATEST_DIR, SNAPSHOTS_DIR)
+    typer.echo(f"Snapshot written to {folder}")
 
 
 @app.command()

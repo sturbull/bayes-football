@@ -9,12 +9,16 @@ DATA_DIR = REPO_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 WAREHOUSE_PATH = DATA_DIR / "warehouse.duckdb"
 DBT_DIR = REPO_ROOT / "dbt"
+# The static dbt docs site, one self-contained page, as `dbt docs generate --static` writes it.
+DBT_DOCS_PAGE = DBT_DIR / "target" / "static_index.html"
 TEAM_MAP_SEED = DBT_DIR / "seeds" / "team_map.csv"
 # Stan programs; compiled models are written beside them and git-ignored.
 STAN_DIR = REPO_ROOT / "stan"
 # Model outputs, committed to the repo: the latest forecast, the backtest and model checks.
 OUTPUTS_DIR = REPO_ROOT / "outputs"
 LATEST_DIR = OUTPUTS_DIR / "latest"
+# A copy of the forecast's summary from each scheduled update.
+SNAPSHOTS_DIR = OUTPUTS_DIR / "snapshots"
 BACKTEST_DIR = OUTPUTS_DIR / "backtest"
 RECOVERY_DIR = OUTPUTS_DIR / "recovery"
 CHECKS_DIR = OUTPUTS_DIR / "checks"
