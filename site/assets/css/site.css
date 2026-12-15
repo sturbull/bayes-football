@@ -70,6 +70,9 @@ a {
   &:hover { color: var(--accent-hover); text-decoration: underline; }
 }
 
+/* A link in running text is underlined, since amber is about as bright as the text around it. */
+:is(p, li, .note) a { text-decoration: underline; text-underline-offset: 0.15em; }
+
 h1, h2, h3 { font-family: var(--display); font-weight: 700; line-height: 1.1; margin: 0; }
 
 p { margin: 0; }
@@ -313,7 +316,17 @@ table.heatmap {
   }
   /* A two-line header, for a label wider than its column. */
   thead th.stacked { line-height: 1.15; }
+  tbody tr { background: var(--row-tint, transparent); }
   tbody td, tbody th { border-bottom: 1px solid #1b1f25; }
+  /* The club column stays in view while the table scrolls sideways. Its background is opaque
+     so the cells scroll under it, with the row's hover tint laid over the top. */
+  th.club {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: linear-gradient(var(--row-tint, transparent), var(--row-tint, transparent)) #121418;
+  }
+  @media (max-width: 1260px) { th.club { box-shadow: inset -1px 0 0 var(--line-strong); } }
   tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; }
   .num { text-align: right; padding-right: 10px; }
   .rank { text-align: center; color: var(--muted); font-size: 13px; }
@@ -536,14 +549,17 @@ table.heatmap {
     &[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--background); }
     &[aria-pressed="true"] span { color: var(--background); }
   }
+  /* On phones the two clubs share a line above the buttons, so full names fit. */
   @media (max-width: 640px) {
-    grid-template-columns: 1fr auto 1fr;
-    gap: 6px 8px;
-    .when { grid-column: 1 / -1; }
-    .disc { display: none; }
-    .name { font-size: 13px; }
-    .pick { gap: 3px; }
-    .pick button { width: 46px; }
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas: "when when" "home away" "pick pick";
+    gap: 6px 12px;
+    padding: 10px 0;
+    .when { grid-area: when; }
+    .side.home { grid-area: home; justify-content: flex-start; text-align: left; }
+    .side.away { grid-area: away; justify-content: flex-end; text-align: right; }
+    .pick { grid-area: pick; }
+    .pick button { flex: 1 1 0; width: auto; }
   }
 }
 

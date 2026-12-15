@@ -12,6 +12,17 @@ import "./plot.umd.min.js";
 
 const Plot = globalThis.Plot;
 
+// Observable Plot labels each mark's group with its type ("bar", "rule"), which ARIA doesn't
+// allow on a plain <g> and which tells a screen reader nothing. The labels are removed, also
+// from marks drawn later such as pointer tips; the chart's own aria-label describes it.
+function plot(options) {
+  const chart = Plot.plot(options);
+  const strip = () => chart.querySelectorAll("g[aria-label]").forEach((g) => g.removeAttribute("aria-label"));
+  strip();
+  new MutationObserver(strip).observe(chart, { childList: true, subtree: true });
+  return chart;
+}
+
 // Colours from assets/css/site.css.
 const BACKGROUND = "#0e1013";
 const SOFT = "#b9bfc8";
@@ -181,17 +192,22 @@ function summaryTiles(forecast, model) {
 }
 
 const CELL_GREY = "#e2e6ec";
-const CELL_TEXT = "#d6dae0";
+// Black or white text contrasts at least 4.58:1 with any fill, so every number meets WCAG AA.
+const CELL_DARK = "#000000";
+const CELL_LIGHT = "#ffffff";
+// The heatmap's panel, under the cells: the .table-scroll background in assets/css/site.css.
+const TABLE_BACKGROUND = "#121418";
 
 // Grey for most rows; the hovered or focused row takes the club's colour. The number
-// is dark or light, whichever contrasts more with the cell as it shows on the page.
+// is black or white, whichever contrasts more with the cell as it shows on the page.
 function paintCell(cell, p, colour) {
   const alpha = p > 0 ? Math.min(0.92, Math.sqrt(p) * 1.35) : 0;
   const fill = colour || CELL_GREY;
   cell.style.background = rgba(fill, alpha);
-  const dark = channels(BACKGROUND);
-  const shown = channels(fill).map((c, i) => alpha * c + (1 - alpha) * dark[i]);
-  cell.style.color = contrast(shown, dark) > contrast(shown, channels(CELL_TEXT)) ? BACKGROUND : CELL_TEXT;
+  const under = channels(TABLE_BACKGROUND);
+  const shown = channels(fill).map((c, i) => alpha * c + (1 - alpha) * under[i]);
+  cell.style.color =
+    contrast(shown, channels(CELL_DARK)) > contrast(shown, channels(CELL_LIGHT)) ? CELL_DARK : CELL_LIGHT;
 }
 
 // A change in a probability as signed whole percentage points; empty when it rounds to 0.
@@ -289,7 +305,7 @@ function heatmap(forecast, model, { root = "", baseline = null, caption = null }
     );
     const paint = (colour) => {
       f.positions.forEach((p, i) => paintCell(cells[i], p, colour));
-      row.style.background = colour ? rgba(colour, 0.08) : "";
+      row.style.setProperty("--row-tint", colour ? rgba(colour, 0.08) : "transparent");
     };
     row.addEventListener("mouseenter", () => paint(club.colour));
     row.addEventListener("mouseleave", () => paint(null));
@@ -336,7 +352,7 @@ function positionChart(club, forecast) {
     const z = markedZone(forecast, place);
     return z ? ZONE_COLOUR[z.zone] : "#3a404a";
   };
-  return Plot.plot({
+  return plot({
     style: PLOT_STYLE,
     height: 280,
     marginTop: 24,
@@ -374,7 +390,7 @@ function ratingChart(clubId, ratings, colour) {
   const own = all.filter((r) => r.id === clubId);
   const limit =
     Math.ceil(Math.max(...all.flatMap((r) => [Math.abs(r.q05), Math.abs(r.q95)])) * 10) / 10;
-  return Plot.plot({
+  return plot({
     style: PLOT_STYLE,
     height: 52,
     marginTop: 6,
@@ -457,7 +473,7 @@ function zoneHistoryChart(club, history, forecast, matchdays, width) {
     points: history.map((r) => ({ matchday: r.matchday, p: r.zones[id] ?? 0 })),
   }));
   const latest = zones.map((z) => `${z.label} ${percent(z.points.at(-1)?.p ?? 0)}`).join(", ");
-  const chart = Plot.plot({
+  const chart = plot({
     style: PLOT_STYLE,
     width,
     height: 320,
@@ -509,7 +525,7 @@ function ratingHistoryChart(club, history, key, limit, matchdays, width) {
       high: change(r[key].q95),
     }));
   const signed = (d) => `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(Math.round(d * 100))}%`;
-  const chart = Plot.plot({
+  const chart = plot({
     style: PLOT_STYLE,
     width,
     height: 170,
@@ -686,10 +702,13 @@ function pickRow(fixture, index, clubs, picks, onPick) {
       {
         type: "button",
         "aria-pressed": String(picks[index] === outcome),
-        "aria-label": `${outcome === 1 ? "Draw" : `${outcome === 0 ? home.short : away.short} win`}, M1 chance ${percent(fixture.p[outcome])}`,
       },
       el("span", {}, label),
       el("strong", {}, percent(fixture.p[outcome])),
+      // Screen readers also hear whose win it is; the visible text stays first in the name.
+      outcome === 1
+        ? null
+        : el("span", { class: "visually-hidden" }, `, ${outcome === 0 ? home.short : away.short} win`),
     ),
   );
   buttons.forEach((button, outcome) =>
@@ -944,7 +963,7 @@ function curveChart(curves, seasonRate, width) {
       (d) => d.x <= RATE_SHOWN,
     );
   const peak = Math.max(...curves.filter((c) => c.scale).flatMap((c) => c.density));
-  return Plot.plot({
+  return plot({
     style: PLOT_STYLE,
     width,
     height: 270,
@@ -997,7 +1016,7 @@ function seasonChart(prior, goals, n, seasonRate, width) {
     return { games, mean: post.shape / post.rate, low, high, raw: games ? post.scored / games : null };
   });
   const current = path[n];
-  return Plot.plot({
+  return plot({
     style: PLOT_STYLE,
     width,
     height: 260,
@@ -1153,7 +1172,7 @@ function effectiveSize(draws) {
 
 function traceChart(chain, proposal, width) {
   const points = chain.map((value, i) => ({ i, value }));
-  return Plot.plot({
+  return plot({
     style: PLOT_STYLE,
     width,
     height: 220,
@@ -1212,7 +1231,7 @@ function histogramChart(kept, exact, width) {
   for (const bin of bins) bin.density = kept.length ? bin.count / (kept.length * SAMPLER_BIN) : 0;
   const curve = RATE_GRID.map((x, i) => ({ x, y: exact[i] })).filter((d) => d.x <= SAMPLER_SHOWN);
   const peak = Math.max(...curve.map((d) => d.y), ...bins.map((b) => b.density));
-  return Plot.plot({
+  return plot({
     style: PLOT_STYLE,
     width,
     height: 220,
@@ -1426,7 +1445,7 @@ function liveChart(live, width) {
   }));
   const values = live.running.map((r) => r.chance);
   const pad = 0.005;
-  const chart = Plot.plot({
+  const chart = plot({
     style: PLOT_STYLE,
     width,
     height: 300,

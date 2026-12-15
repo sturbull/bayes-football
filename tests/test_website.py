@@ -9,7 +9,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from bayes_football.config import SITE_DIR
+from bayes_football.config import SITE_DIR, SITE_URL
 from bayes_football.models.m1 import Draws
 from bayes_football.simulate import SeasonState
 from bayes_football.website import (
@@ -82,6 +82,8 @@ def test_screen_colour_rejects_malformed_colours() -> None:
 def test_text_colour_picks_the_higher_contrast() -> None:
     assert text_colour("#00194a") == LIGHT_TEXT
     assert text_colour("#fdb913") == DARK_TEXT
+    # A mid red is the hardest case; the code on its disc still needs 4.5:1.
+    assert contrast_ratio(text_colour("#e03a3e"), "#e03a3e") >= 4.5
 
 
 def test_background_matches_the_site_stylesheet() -> None:
@@ -632,6 +634,17 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
     assert 'href="../assets/css/site.css"' in club
     assert 'club("millwall", "../data/forecast.json", "../data/clubs.json")' in club
 
+    # Link previews: each page has its public address, title and description, and the shared
+    # card image is addressed in full, since other sites fetch it.
+    assert f'<link rel="canonical" href="{SITE_URL}">' in home
+    assert f'<link rel="canonical" href="{SITE_URL}clubs/millwall.html">' in club
+    assert f'<meta property="og:url" content="{SITE_URL}model-log/">' in log
+    assert '<meta property="og:title" content="Millwall · Championship forecast 2026-27">' in club
+    assert '<meta property="og:description" content="Millwall\'s chances of the title' in club
+    assert f'<meta property="og:image" content="{SITE_URL}assets/img/social-card.png">' in club
+    assert (out / "assets" / "img" / "social-card.png").exists()
+    assert 'href="../assets/img/favicon.svg"' in club
+
     index = (out / "clubs" / "index.html").read_text(encoding="utf-8")
     # Names are HTML-escaped, and clubs are listed alphabetically.
     assert "Alpha &amp; Omega" in index
@@ -690,6 +703,8 @@ def test_render_markdown_lists_sections_and_leaves_maths_for_katex() -> None:
     assert '<div class="math block">\na_1 &amp; b\n</div>' in html
     assert '<figure class="interactive" id="bayes-update"></figure>' in html
     assert "<td>Goals</td>" in html
+    # Tables scroll on a phone, so they take keyboard focus.
+    assert '<table tabindex="0">' in html
 
 
 def test_how_it_works_section_links_are_unique() -> None:

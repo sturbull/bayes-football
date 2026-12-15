@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ club.name }} · Championship forecast {{ season }}{% endblock %}
+{% block description %}{{ club.name }}'s chances of the title, promotion, the play-offs and relegation in the {{ season }} Championship, with results, fixtures and attack and defence ratings.{% endblock %}
 {% block head %}
 <style>:root { --club: {{ club.colour }}; --club-band: {{ club.band }}; --club-band-text: {{ club.band_text }}; }</style>
 {% endblock %}
