@@ -52,6 +52,14 @@ fit:
 history:
     uv run python -m bayes_football history
 
+# Print true if this season's results have changed since the last update (needs a built warehouse)
+results-changed:
+    @uv run python -m bayes_football results-changed
+
+# Copy the forecast summary to outputs/snapshots/ and mark the results as up to date
+snapshot:
+    uv run python -m bayes_football snapshot
+
 # Posterior predictive checks of M1 on the current season; writes outputs/checks/
 ppc:
     uv run python -m bayes_football ppc

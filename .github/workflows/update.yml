@@ -1,0 +1,138 @@
+name: Update
+
+# Refreshes the forecast after new results and deploys the site to GitHub Pages.
+#
+# - Scheduled runs (late evening and early morning, UK time) refit the models only when the
+#   season's results have changed since the last update, commit the new outputs to main and
+#   deploy. With no change they stop after the check.
+# - A push to main, or a manual run, deploys the site as it stands, refitting first if the
+#   results have changed. A manual run can also force a refit.
+#
+# Scheduled runs are switched off after 60 days without a commit to the repo, e.g. in the
+# off-season: re-enable the workflow in the Actions tab when the season starts.
+on:
+  schedule:
+    # UTC, at odd minutes: GitHub delays or drops runs more often on the hour.
+    - cron: "17 22 * * *"
+    - cron: "17 6 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      refit:
+        description: Refit the models even if the results haven't changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+# One update at a time; a run that starts while another is going waits for it.
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Refit if the results have changed, then build the site
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.check.outputs.refit == 'true' || github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the project image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: bayes-football:dev
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Download and load source data
+        run: docker compose run --rm -T app just ingest
+        env:
+          FOOTBALL_DATA_ORG_API_KEY: ${{ secrets.FOOTBALL_DATA_ORG_API_KEY }}
+
+      - name: Build dbt models and run their tests
+        run: docker compose run --rm -T app just transform
+
+      - name: Check whether the results have changed
+        id: check
+        run: |
+          changed=$(docker compose run --rm -T app just results-changed)
+          echo "Results changed: $changed"
+          if [ "$changed" = "true" ] || [ "${{ inputs.refit }}" = "true" ]; then
+            echo "refit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "refit=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # fit enforces the diagnostics gate: if it fails, the run stops here, nothing is
+      # committed and the site keeps the previous forecast.
+      - name: Fit M1 to the current season
+        if: steps.check.outputs.refit == 'true'
+        run: docker compose run --rm -T app just fit
+
+      - name: Forecast the current season
+        if: steps.check.outputs.refit == 'true'
+        run: docker compose run --rm -T app just simulate
+
+      - name: Refit after each matchday and score the season so far
+        if: steps.check.outputs.refit == 'true'
+        run: docker compose run --rm -T app just history
+
+      - name: Snapshot the forecast
+        if: steps.check.outputs.refit == 'true'
+        run: docker compose run --rm -T app just snapshot
+
+      # The container runs as root, so files it wrote belong to root on the runner.
+      - name: Give the runner the files the container wrote
+        run: sudo chown -R "$(id -u):$(id -g)" .
+
+      - name: Commit the new outputs to main
+        if: steps.check.outputs.refit == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add outputs/
+          if git diff --cached --quiet; then
+            echo "No output changed; nothing to commit."
+            exit 0
+          fi
+          git commit -m "🧹 chore: updated forecast" \
+            -m "Results up to $(jq -r .as_of outputs/latest/manifest.json)."
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Build the website and the dbt docs
+        if: steps.check.outputs.refit == 'true' || github.event_name != 'schedule'
+        run: |
+          docker compose run --rm -T app just docs
+          docker compose run --rm -T app just site-build
+          sudo chown -R "$(id -u):$(id -g)" site/_site
+          test -f site/_site/dbt-docs/index.html
+
+      - name: Upload the site for GitHub Pages
+        if: steps.check.outputs.refit == 'true' || github.event_name != 'schedule'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/_site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: update
+    if: needs.update.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5

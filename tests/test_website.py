@@ -602,6 +602,9 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
     assert f"a {chance(math.exp(-1.1))} chance on average and the wider one" in log
     assert "2023-24 to 2024-25" in log
     assert "{{" not in log
+    # Without dbt docs there's no page for the nav to link to.
+    assert "dbt-docs" not in log
+    assert not (out / "dbt-docs").exists()
     assert not (out / "clubs" / "relegated-club.html").exists()
     assert (out / "assets" / "js" / "site.js").exists()
     assert json.loads((out / "data" / "forecast.json").read_text(encoding="utf-8")) == forecast
@@ -627,6 +630,38 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
     # Names are HTML-escaped, and clubs are listed alphabetically.
     assert "Alpha &amp; Omega" in index
     assert index.index("Alpha") < index.index("Millwall")
+
+
+def test_render_site_serves_the_dbt_docs_and_links_to_them(tmp_path: Path) -> None:
+    out = tmp_path / "_site"
+    forecast = {
+        "season": "2026-27",
+        "as_of": "2026-12-09",
+        "zones": ZONES,
+        "clubs": [_site_club("millwall", "Millwall", [1 / 24] * 24)],
+    }
+    draws = tmp_path / "m1_draws.parquet"
+    draws.write_bytes(b"draws")
+    docs = tmp_path / "static_index.html"
+    docs.write_text("<html>dbt</html>", encoding="utf-8")
+
+    render_site(
+        forecast,
+        {"ratings": {}},
+        {"games": []},
+        {"fixtures": []},
+        _model_log(),
+        draws,
+        SITE_DIR,
+        out,
+        docs,
+    )
+
+    assert (out / "dbt-docs" / "index.html").read_text(encoding="utf-8") == "<html>dbt</html>"
+    home = (out / "index.html").read_text(encoding="utf-8")
+    assert '<a href="./dbt-docs/index.html">Data pipeline</a>' in home
+    club = (out / "clubs" / "millwall.html").read_text(encoding="utf-8")
+    assert '<a href="../dbt-docs/index.html">Data pipeline</a>' in club
 
 
 def test_render_markdown_lists_sections_and_leaves_maths_for_katex() -> None:

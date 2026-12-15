@@ -36,6 +36,7 @@ from bayes_football.backtest import MATCHES_PER_MATCHDAY, ODDS_MODEL
 from bayes_football.config import (
     BACKTEST_DIR,
     CURRENT_SEASON,
+    DBT_DOCS_PAGE,
     HISTORY_SEASONS,
     LATEST_DIR,
     SITE_BUILD_DIR,
@@ -699,15 +700,21 @@ def render_site(
     draws: Path,
     site_dir: Path = SITE_DIR,
     out_dir: Path = SITE_BUILD_DIR,
+    dbt_docs: Path | None = None,
 ) -> list[Path]:
     """Build the site into `out_dir` from the data payloads and M1's draws file; return the
     pages written.
 
-    `out_dir` is emptied first, so pages for clubs no longer in the league disappear.
+    `dbt_docs` is the static dbt docs page (`docs` writes it); when given, it's served at
+    dbt-docs/ and the nav links to it. `out_dir` is emptied first, so pages for clubs no
+    longer in the league disappear.
     """
     if out_dir.exists():
         shutil.rmtree(out_dir)
     shutil.copytree(site_dir / "assets", out_dir / "assets")
+    if dbt_docs is not None:
+        (out_dir / "dbt-docs").mkdir(parents=True)
+        shutil.copyfile(dbt_docs, out_dir / "dbt-docs" / "index.html")
     for name, payload in (
         ("forecast", forecast),
         ("clubs", clubs),
@@ -719,6 +726,7 @@ def render_site(
     shutil.copyfile(draws, out_dir / "data" / DRAWS_FILE)
 
     templates = _templates(site_dir)
+    templates.globals["dbt_docs"] = dbt_docs is not None
     season = forecast["season"]
     as_of = long_date(date.fromisoformat(forecast["as_of"]))
     pages = [
@@ -810,8 +818,12 @@ def build_site(
     site_dir: Path = SITE_DIR,
     out_dir: Path = SITE_BUILD_DIR,
     backtest_dir: Path = BACKTEST_DIR,
+    dbt_docs: Path = DBT_DOCS_PAGE,
 ) -> list[Path]:
-    """Build the site from the warehouse, the latest model outputs and the backtest."""
+    """Build the site from the warehouse, the latest model outputs and the backtest.
+
+    The static dbt docs are included if `docs` has generated them.
+    """
     season = CURRENT_SEASON.label
     clubs = warehouse.current_clubs(con)
     state = current_state(
@@ -860,6 +872,7 @@ def build_site(
         latest_dir / DRAWS_FILE,
         site_dir,
         out_dir,
+        dbt_docs if dbt_docs.exists() else None,
     )
 
 
