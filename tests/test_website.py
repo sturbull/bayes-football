@@ -586,6 +586,7 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
     )
 
     assert sorted(str(p.relative_to(out)).replace("\\", "/") for p in pages) == [
+        "ai-use/index.html",
         "clubs/alpha.html",
         "clubs/index.html",
         "clubs/millwall.html",
@@ -619,6 +620,11 @@ def test_render_site_writes_every_page_and_removes_old_ones(tmp_path: Path) -> N
     # Module imports need an explicit "./" or "../"; a bare "assets/..." fails to load.
     assert 'href="./assets/css/site.css"' in home
     assert 'from "./assets/js/site.js"' in home
+    assert '<a class="maker" href="https://sturbull.github.io/">' in home
+    assert '<a href="./ai-use/index.html">How AI is used</a>' in home
+    ai_use = (out / "ai-use" / "index.html").read_text(encoding="utf-8")
+    assert "<h2" in ai_use and "Claude Code" in ai_use
+    assert (out / "assets" / "img" / "smt-logo-dark.svg").exists()
     assert "3rd–8th: play-offs" in home
 
     club = (out / "clubs" / "millwall.html").read_text(encoding="utf-8")

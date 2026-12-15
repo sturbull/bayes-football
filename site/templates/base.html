@@ -14,7 +14,10 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header">
   <div class="site-header-inner">
-    <a class="brand" href="{{ root }}index.html">Championship <span>forecast</span></a>
+    <div class="brands">
+      <a class="maker" href="https://sturbull.github.io/"><img src="{{ root }}assets/img/smt-logo-dark.svg" alt="SMT home page" width="69" height="22"></a>
+      <a class="brand" href="{{ root }}index.html">Championship <span>forecast</span></a>
+    </div>
     <nav aria-label="Site">
       <a href="{{ root }}index.html"{% if section == "forecast" %} aria-current="page"{% endif %}>Forecast</a>
       <a href="{{ root }}clubs/index.html"{% if section == "clubs" %} aria-current="page"{% endif %}>Clubs</a>
@@ -31,7 +34,7 @@
 </main>
 <footer class="site-footer">
   <p>Results, shots and odds from <a href="https://www.football-data.co.uk">football-data.co.uk</a>. Fixtures: data provided by <a href="https://www.football-data.org">football-data.org</a>. Club colours from <a href="https://www.thesportsdb.com">TheSportsDB</a>.</p>
-  <p>Code <a href="https://github.com/sturbull/bayes-football/blob/main/LICENSE">MIT</a>. Text and forecasts <a href="https://github.com/sturbull/bayes-football/blob/main/LICENSE-content">CC BY 4.0</a>.</p>
+  <p>Code <a href="https://github.com/sturbull/bayes-football/blob/main/LICENSE">MIT</a>. Text and forecasts <a href="https://github.com/sturbull/bayes-football/blob/main/LICENSE-content">CC BY 4.0</a>. <a href="{{ root }}ai-use/index.html">How AI is used</a>.</p>
 </footer>
 {% block scripts %}{% endblock %}
 </body>

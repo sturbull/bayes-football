@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}AI use · Championship forecast {{ season }}{% endblock %}
+{% block content %}
+<div class="page">
+  <section class="hero">
+    <div>
+      <div class="kicker">How this site was made</div>
+      <h1 class="display">AI use</h1>
+      <p>This site was built with the help of AI. This page says how, and why.</p>
+    </div>
+  </section>
+  <article class="prose">
+{{ body | safe }}
+  </article>
+</div>
+{% endblock %}
