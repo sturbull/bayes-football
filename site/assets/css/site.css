@@ -113,6 +113,15 @@ button { font: inherit; }
     align-items: center;
     justify-content: space-between;
   }
+  /* The SMT logo links back to the main site; a rule separates it from the site's own name. */
+  .brands { display: flex; align-items: center; gap: 16px; }
+  .maker {
+    display: flex;
+    padding-right: 16px;
+    border-right: 1px solid var(--line-strong);
+    img { display: block; height: 22px; width: auto; opacity: 0.85; }
+    &:hover img { opacity: 1; }
+  }
   .brand {
     font-family: var(--display);
     font-weight: 700;

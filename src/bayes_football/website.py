@@ -809,6 +809,15 @@ def render_site(
             ),
         )
     )
+    ai_use, _ = render_markdown((site_dir / "content" / "ai-use.md").read_text(encoding="utf-8"))
+    pages.append(
+        _write(
+            out_dir / "ai-use" / "index.html",
+            templates.get_template("ai-use.html").render(
+                root="../", section="ai-use", season=season, body=ai_use
+            ),
+        )
+    )
     return pages
 
 
