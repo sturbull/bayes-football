@@ -41,6 +41,7 @@ from bayes_football.config import (
     LATEST_DIR,
     SITE_BUILD_DIR,
     SITE_DIR,
+    SITE_URL,
 )
 from bayes_football.forecast import current_state
 from bayes_football.history import LIVE_FILE
@@ -49,8 +50,9 @@ from bayes_football.simulate import DEFAULT_SEED, SeasonState
 
 # The site's page background. It must match --background in site/assets/css/site.css.
 BACKGROUND = "#0e1013"
-# Dark text for light club colours: the page background, so it reads as part of the theme.
-DARK_TEXT = BACKGROUND
+# Text on a club's colour is black or white, whichever contrasts more. One of the two always
+# reaches 4.58:1, above the 4.5:1 WCAG AA asks of small text such as the code on a club disc.
+DARK_TEXT = "#000000"
 LIGHT_TEXT = "#ffffff"
 # WCAG 2.1 minimum contrast for chart marks and other graphics against their background.
 MIN_GRAPHIC_CONTRAST = 3.0
@@ -655,8 +657,8 @@ def render_markdown(text: str) -> tuple[str, list[dict[str, str]]]:
     Sections are the level-2 headings, which get ids from their text. `$...$` and `$$...$$`
     maths becomes escaped TeX in `math inline` and `math block` elements, which site.js
     typesets with KaTeX. `::: maths` blocks become collapsed boxes, and pipe tables become
-    tables. Raw HTML is passed
-    through, so a page can hold placeholders for the interactive parts.
+    tables that take keyboard focus, since a wide one scrolls sideways on a phone. Raw HTML
+    is passed through, so a page can hold placeholders for the interactive parts.
     """
     md = (
         MarkdownIt("commonmark", {"html": True})
@@ -666,6 +668,9 @@ def render_markdown(text: str) -> tuple[str, list[dict[str, str]]]:
         .use(container_plugin, "maths", render=_maths_box)
     )
     tokens = md.parse(text)
+    for token in tokens:
+        if token.type == "table_open":
+            token.attrSet("tabindex", "0")
     contents = [
         {"id": str(token.attrGet("id")), "title": tokens[i + 1].content}
         for i, token in enumerate(tokens)
@@ -727,62 +732,60 @@ def render_site(
 
     templates = _templates(site_dir)
     templates.globals["dbt_docs"] = dbt_docs is not None
+    templates.globals["site_url"] = SITE_URL
     season = forecast["season"]
     as_of = long_date(date.fromisoformat(forecast["as_of"]))
+    zones = zone_key(forecast)
+
+    def page(path: str, template: str, **context: Any) -> Path:
+        """Render a template to `path` in the build, with links back to the site's root and
+        the page's public address (a folder's index page is addressed by the folder)."""
+        return _write(
+            out_dir / path,
+            templates.get_template(template).render(
+                root="../" * path.count("/") or "./",
+                url=SITE_URL + path.removesuffix("index.html"),
+                season=season,
+                **context,
+            ),
+        )
+
     pages = [
-        _write(
-            out_dir / "index.html",
-            templates.get_template("home.html").render(
-                root="./",
-                section="forecast",
-                season=season,
-                as_of=as_of,
-                zone_key=zone_key(forecast),
-            ),
+        page("index.html", "home.html", section="forecast", as_of=as_of, zone_key=zones),
+        page(
+            "clubs/index.html",
+            "clubs.html",
+            section="clubs",
+            clubs=sorted(forecast["clubs"], key=lambda club: club["name"]),
         ),
-        _write(
-            out_dir / "clubs" / "index.html",
-            templates.get_template("clubs.html").render(
-                root="../",
-                section="clubs",
-                season=season,
-                clubs=sorted(forecast["clubs"], key=lambda club: club["name"]),
-            ),
-        ),
-        _write(
-            out_dir / "scenarios" / "index.html",
-            templates.get_template("scenarios.html").render(
-                root="../",
-                section="scenarios",
-                season=season,
-                as_of=as_of,
-                zone_key=zone_key(forecast),
-            ),
+        page(
+            "scenarios/index.html",
+            "scenarios.html",
+            section="scenarios",
+            as_of=as_of,
+            zone_key=zones,
         ),
     ]
-    club_template = templates.get_template("club.html")
-    for club in forecast["clubs"]:
-        pages.append(
-            _write(
-                out_dir / "clubs" / f"{club['id']}.html",
-                club_template.render(
-                    root="../",
-                    section="clubs",
-                    season=season,
-                    club=club,
-                    summary=club_summary(club, forecast),
-                ),
-            )
+    pages += [
+        page(
+            f"clubs/{club['id']}.html",
+            "club.html",
+            section="clubs",
+            club=club,
+            summary=club_summary(club, forecast),
         )
+        for club in forecast["clubs"]
+    ]
     body, contents = render_markdown(
         (site_dir / "content" / "how-it-works.md").read_text(encoding="utf-8")
     )
     pages.append(
-        _write(
-            out_dir / "how-it-works" / "index.html",
-            templates.get_template("how-it-works.html").render(
-                root="../", section="how-it-works", season=season, body=body, contents=contents
-            ),
+        page(
+            "how-it-works/index.html",
+            "how-it-works.html",
+            section="how-it-works",
+            body=body,
+            contents=contents,
         )
     )
     # The version entries are Jinja then Markdown, so they can quote the backtest's numbers.
@@ -791,33 +794,23 @@ def render_site(
     ).render(chance=chance, **model_log)
     versions, _ = render_markdown(entries)
     pages.append(
-        _write(
-            out_dir / "model-log" / "index.html",
-            templates.get_template("model-log.html").render(
-                root="../",
-                section="model-log",
-                season=season,
-                live=model_log["live"],
-                scorecard=scorecard(model_log["live"]),
-                backtest=model_log["backtest"],
-                backtest_matches=f"{model_log['backtest']['matches']:,}",
-                prior_seasons=model_log["prior_seasons"],
-                versions=versions,
-                names=MODEL_NAMES,
-                metrics=LOG_METRICS,
-                chance=chance,
-            ),
+        page(
+            "model-log/index.html",
+            "model-log.html",
+            section="model-log",
+            live=model_log["live"],
+            scorecard=scorecard(model_log["live"]),
+            backtest=model_log["backtest"],
+            backtest_matches=f"{model_log['backtest']['matches']:,}",
+            prior_seasons=model_log["prior_seasons"],
+            versions=versions,
+            names=MODEL_NAMES,
+            metrics=LOG_METRICS,
+            chance=chance,
         )
     )
     ai_use, _ = render_markdown((site_dir / "content" / "ai-use.md").read_text(encoding="utf-8"))
-    pages.append(
-        _write(
-            out_dir / "ai-use" / "index.html",
-            templates.get_template("ai-use.html").render(
-                root="../", section="ai-use", season=season, body=ai_use
-            ),
-        )
-    )
+    pages.append(page("ai-use/index.html", "ai-use.html", section="ai-use", body=ai_use))
     return pages
 
 

@@ -2,9 +2,11 @@
 
 Forecasts of the final 2026-27 EFL Championship table from Bayesian models, updated after every matchday.
 
-It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site will explain the Bayesian fundamentals as well as the model behind the current forecast.
+It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site also explains the Bayesian fundamentals behind the forecast and logs how each model version scores.
 
-**Status:** Phase 5, scheduled updates and hosting on GitHub Pages. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
+**Site:** [sturbull.github.io/bayes-football](https://sturbull.github.io/bayes-football/), with the dbt docs at [/dbt-docs/](https://sturbull.github.io/bayes-football/dbt-docs/index.html).
+
+**Status:** Phase 6, the first public release. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence. M2, a hierarchical version of M1, comes next.
 
 ## Stack
 
@@ -47,14 +49,6 @@ uv run just site        # build the site and preview it at http://localhost:4200
 uv run just site-build  # build the site into site/_site/ without serving it
 ```
 
-## Scheduled updates
-
-`.github/workflows/update.yml` runs at 22:17 and 06:17 UTC every day. It downloads the data, rebuilds the warehouse and runs `just results-changed`, which compares this season's results and points deductions with the fingerprint in `outputs/latest/manifest.json`. If they've changed, it runs `fit`, `simulate`, `history` and `snapshot`, commits `outputs/` to main and deploys the site with the dbt docs to GitHub Pages. If `fit` fails its diagnostics gate, the run fails and the site keeps the previous forecast. A push to main, or a manual run from the Actions tab, deploys the site too; a manual run can force a refit.
-
-Each update keeps a copy of the forecast's summary in `outputs/snapshots/<date of the latest result>/`, so there's a record of what the site showed.
-
-The workflow needs the `FOOTBALL_DATA_ORG_API_KEY` secret, Pages set to deploy from GitHub Actions (Settings → Pages → Source), and permission to push to main. GitHub switches scheduled workflows off after 60 days without a commit, so re-enable it in the Actions tab at the start of each season.
-
 Checks on the M1 model itself:
 
 ```sh
@@ -68,6 +62,14 @@ uv run just crosscheck  # fit M1 in PyMC too and check both give the same poster
 Forecasts use 10,000 simulated seasons and a fixed random seed, so the same data always gives the same output. Both commands take `--simulations` and `--seed`.
 
 After a dependency change, rebuild the image with `uv run just image`. To run any other command in the container, use `docker compose run --rm app <command>`; for dbt, that is `docker compose run --rm app uv run python -m bayes_football dbt <command>`.
+
+## Scheduled updates
+
+`.github/workflows/update.yml` runs at 22:17 and 06:17 UTC every day. It downloads the data, rebuilds the warehouse and runs `just results-changed`, which compares this season's results and points deductions with the fingerprint in `outputs/latest/manifest.json`. If they've changed, it runs `fit`, `simulate`, `history` and `snapshot`, commits `outputs/` to main and deploys the site with the dbt docs to GitHub Pages. If `fit` fails its diagnostics gate, the run fails and the site keeps the previous forecast. A push to main, or a manual run from the Actions tab, deploys the site too; a manual run can force a refit.
+
+Each update keeps a copy of the forecast's summary in `outputs/snapshots/<date of the latest result>/`, so there's a record of what the site showed.
+
+The workflow needs the `FOOTBALL_DATA_ORG_API_KEY` secret, Pages set to deploy from GitHub Actions (Settings → Pages → Source), and permission to push to main. GitHub switches scheduled workflows off after 60 days without a commit, so re-enable it in the Actions tab at the start of each season.
 
 ## Data
 
@@ -89,10 +91,11 @@ Data provided by football-data.org. Raw provider data isn't committed to this re
 | 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | Done |
 | 4 | Website: forecast, club pages, How it works, scenario tool, model log | Done |
 | 5 | Scheduled updates after each matchday, and hosted dbt docs | In progress |
-| 6 | First public release, followed by the M2 hierarchical model | Planned |
+| 6 | First public release, followed by the M2 hierarchical model | In progress |
 
 Later work will add:
 
+- a correlation between each club's attack and defence
 - low-score corrections
 - team strength that changes over the season
 - informative priors from previous seasons
@@ -104,4 +107,4 @@ Later work will add:
 
 Code is released under the [MIT licence](LICENSE). Site text, write-ups and model outputs are released under [CC BY 4.0](LICENSE-content).
 
-The site serves its own copies of the Barlow Condensed and Inter fonts (SIL Open Font Licence) and of d3 and Observable Plot (ISC licence); their licences are in `site/assets/`.
+The site serves its own copies of the Barlow Condensed and Inter fonts (SIL Open Font Licence), d3 and Observable Plot (ISC licence), and KaTeX and hyparquet (MIT licence); their licences are in `site/assets/`.
