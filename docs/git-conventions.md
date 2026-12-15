@@ -40,6 +40,7 @@ Pick the type from the result, not the effort. A large rewrite that leaves behav
 - Changes under `.github/workflows/` are `ci`.
 - Changes to the site's CSS, Jinja2 templates and `site.js` drawing code follow the visual rule above.
 - Commit model outputs under `outputs/` with the change that produced them, under that change's type. Raw provider data and the DuckDB warehouse are never committed.
+- The scheduled update (`.github/workflows/update.yml`) commits refreshed outputs straight to main as `🧹 chore: updated forecast`, with the date of the latest result in the body. Only that workflow uses this message, and its commits touch only `outputs/`.
 - The rendered site and the static dbt docs are not committed; GitHub Actions builds them and deploys them to GitHub Pages.
 
 ## Subject

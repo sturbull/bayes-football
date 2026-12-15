@@ -4,7 +4,7 @@ Forecasts of the final 2026-27 EFL Championship table from Bayesian models, upda
 
 It's a learning project and a worked example of an open analytics stack: a dbt data pipeline, hand-written Stan models, and a static website where you can test scenarios in the browser. The site will explain the Bayesian fundamentals as well as the model behind the current forecast.
 
-**Status:** Phase 4, the website, is built; Phase 5, scheduled updates, is next. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
+**Status:** Phase 5, scheduled updates and hosting on GitHub Pages. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence.
 
 ## Stack
 
@@ -14,7 +14,7 @@ It's a learning project and a worked example of an open analytics stack: a dbt d
 | Data | football-data.co.uk, football-data.org, TheSportsDB |
 | Warehouse and transform | DuckDB, dbt-core, SQLFluff |
 | Models | Stan via cmdstanpy, cross-checked with PyMC |
-| Site | Static HTML built with Jinja2, Observable Plot charts, hosted on GitHub Pages (planned) |
+| Site | Static HTML built with Jinja2, Observable Plot charts, hosted on GitHub Pages |
 | Automation | just, pre-commit, GitHub Actions |
 
 ## Running it locally
@@ -40,12 +40,20 @@ uv run just fit         # fit M1 to the current season; fails if the sampler dia
 uv run just history     # refit M0 and M1 after each matchday so far, for the history charts and live scores
 ```
 
-The website is built from the warehouse, `outputs/latest/` and `outputs/backtest/`, so run the pipeline, `fit` and `history` first:
+The website is built from the warehouse, `outputs/latest/` and `outputs/backtest/`, so run the pipeline, `fit` and `history` first. If `docs` has generated the dbt docs, the site serves them at `dbt-docs/` and links to them as "Data pipeline".
 
 ```sh
 uv run just site        # build the site and preview it at http://localhost:4200, rebuilding on changes
 uv run just site-build  # build the site into site/_site/ without serving it
 ```
+
+## Scheduled updates
+
+`.github/workflows/update.yml` runs at 22:17 and 06:17 UTC every day. It downloads the data, rebuilds the warehouse and runs `just results-changed`, which compares this season's results and points deductions with the fingerprint in `outputs/latest/manifest.json`. If they've changed, it runs `fit`, `simulate`, `history` and `snapshot`, commits `outputs/` to main and deploys the site with the dbt docs to GitHub Pages. If `fit` fails its diagnostics gate, the run fails and the site keeps the previous forecast. A push to main, or a manual run from the Actions tab, deploys the site too; a manual run can force a refit.
+
+Each update keeps a copy of the forecast's summary in `outputs/snapshots/<date of the latest result>/`, so there's a record of what the site showed.
+
+The workflow needs the `FOOTBALL_DATA_ORG_API_KEY` secret, Pages set to deploy from GitHub Actions (Settings → Pages → Source), and permission to push to main. GitHub switches scheduled workflows off after 60 days without a commit, so re-enable it in the Actions tab at the start of each season.
 
 Checks on the M1 model itself:
 
@@ -80,7 +88,7 @@ Data provided by football-data.org. Raw provider data isn't committed to this re
 | 2 | Season simulator, benchmark forecasts, scoring and backtests | Done |
 | 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | Done |
 | 4 | Website: forecast, club pages, How it works, scenario tool, model log | Done |
-| 5 | Scheduled updates after each matchday, and hosted dbt docs | Planned |
+| 5 | Scheduled updates after each matchday, and hosted dbt docs | In progress |
 | 6 | First public release, followed by the M2 hierarchical model | Planned |
 
 Later work will add:
