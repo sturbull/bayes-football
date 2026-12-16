@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 from numpy.typing import NDArray
 
-from bayes_football.models import MatchModel, m1
+from bayes_football.models import MatchModel, m1, m2
 from bayes_football.models.m0 import EqualStrength
 from bayes_football.simulate import (
     SeasonState,
@@ -45,8 +45,31 @@ def m1_fitter(name: str, priors: m1.Priors) -> ModelFitter:
     return fit
 
 
+def m2_fitter(name: str, priors: m2.Priors) -> ModelFitter:
+    """A fitter for M2 with these priors; each fit must pass the diagnostics gate. M2's
+    draws forecast exactly as M1's do."""
+
+    def fit(state: SeasonState, seed: int) -> MatchModel:
+        draws, _, _ = m2.fit(
+            len(state.clubs),
+            state.played_home,
+            state.played_away,
+            state.played_home_goals,
+            state.played_away_goals,
+            priors,
+            seed,
+        )
+        return m1.PoissonRatings(draws, name)
+
+    return fit
+
+
 # The models forecasting the current season.
-LIVE_MODELS: tuple[ModelFitter, ...] = (fit_m0, m1_fitter("m1", m1.PRIORS))
+LIVE_MODELS: tuple[ModelFitter, ...] = (
+    fit_m0,
+    m1_fitter("m1", m1.PRIORS),
+    m2_fitter("m2", m2.PRIORS),
+)
 
 
 @dataclass(frozen=True)

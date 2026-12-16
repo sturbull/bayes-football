@@ -34,10 +34,10 @@
 {{ versions | safe }}
 
     <h2 id="backtest-by-season">Backtest by season</h2>
-    <p>The backtest refits each model at matchdays 5, 10, 15 and so on up to 45 of each past season, using only the results up to then, and scores its forecasts of the next five matchdays' {{ backtest_matches }} matches and of the final table. <a href="{{ root }}how-it-works/index.html#checking-the-model">How it works</a> explains the scores. M1's prior was chosen on {{ prior_seasons }}, so {{ backtest.holdout }} was held out to test it on results that played no part in building it.</p>
+    <p>The backtest refits each model at matchdays 5, 10, 15 and so on up to 45 of each past season, using only the results up to then, and scores its forecasts of the next five matchdays' {{ backtest_matches }} matches and of the final table. <a href="{{ root }}how-it-works/index.html#checking-the-model">How it works</a> explains the scores. M1's and M2's priors were chosen on {{ prior_seasons }}, so {{ backtest.holdout }} was held out to test them on results that played no part in building them.</p>
     {% for table in backtest.tables %}
     <h3>{{ metrics[table.metric].title }}</h3>
-    <table>
+    <table tabindex="0">
       <thead>
         <tr><th>Season</th>{% for model in table.models %}<th>{{ names[model].label }}</th>{% endfor %}</tr>
       </thead>

@@ -69,7 +69,9 @@ EXAMPLE_SEASON = "2025-26"
 # data/ for the scenario tool.
 DRAWS_FILE = "m1_draws.parquet"
 # The models the model log scores, in the order it shows them.
-LOG_MODELS = ("m0", "m1", ODDS_MODEL)
+LOG_MODELS = ("m0", "m1", "m2", ODDS_MODEL)
+# The models whose final-table forecasts the model log scores; the odds price matches only.
+TABLE_MODELS = ("m0", "m1", "m2")
 
 
 def _channels(colour: str) -> tuple[int, int, int]:
@@ -369,12 +371,13 @@ def model_log_payload(
     """The model log's data: the live scorecard for the current season and the backtest.
 
     `live` holds the scored match forecasts from `history` and `played` the current season's
-    played matches. `scores` and `selection` are the backtest's scores and M1's prior choice;
-    the chosen M1 is shown as M1. `holdout` is the season held out from that choice. Match
+    played matches. `scores` and `selection` are the backtest's scores and its choice of
+    priors for each model family; each family's chosen option is shown under the family's
+    name, M1 or M2. `holdout` is the season held out from that choice. Match
     log loss is shown as the chance a model gave, on average, to what happened: the geometric
     mean of those chances, exp(-mean log loss).
     """
-    chosen = selection.filter("chosen")["model"].item()
+    chosen = dict(selection.filter("chosen").select("model", "family").iter_rows())
 
     def summary(rows: pl.DataFrame) -> dict[str, dict[str, float]]:
         means = rows.group_by("model").agg(pl.col("log_loss").mean(), pl.col("rps").mean())
@@ -422,15 +425,13 @@ def model_log_payload(
                 }
             )
 
-    backtest = scores.filter(pl.col("zone").is_null()).with_columns(
-        pl.col("model").replace({chosen: "m1"})
-    )
+    backtest = scores.filter(pl.col("zone").is_null()).with_columns(pl.col("model").replace(chosen))
     seasons = sorted(backtest["season"].unique().to_list())
     tables = []
     for metric, models_shown, higher_is_better in (
         ("match_log_loss", LOG_MODELS, True),
         ("match_rps", LOG_MODELS, False),
-        ("table_rps", ("m0", "m1"), False),
+        ("table_rps", TABLE_MODELS, False),
     ):
         rows: list[dict[str, Any]] = []
         for label, chosen_seasons in [
@@ -473,12 +474,14 @@ def model_log_payload(
             "matches": int(backtest.filter(model="m0", metric="match_log_loss")["n"].sum()),
             "tables": tables,
         },
-        # The chance M1 gave to what happened in the seasons that chose its prior, by spread.
+        # The chance each family's options gave to what happened in the seasons that chose
+        # between them, by the option's scale: prior_choice["m1"]["0.25"].
         "prior_choice": {
-            row["model"].removeprefix("m1_spread_"): round(
-                math.exp(-row["match_log_loss"]), DECIMALS
-            )
-            for row in selection.iter_rows(named=True)
+            family: {
+                row["model"].rsplit("_", 1)[-1]: round(math.exp(-row["match_log_loss"]), DECIMALS)
+                for row in selection.filter(family=family).iter_rows(named=True)
+            }
+            for family in selection["family"].unique(maintain_order=True)
         },
         "prior_seasons": " to ".join(selection["seasons"][0].split(", ")[i] for i in (0, -1)),
     }
@@ -496,6 +499,7 @@ def chance(probability: float) -> str:
 MODEL_NAMES = {
     "m0": {"label": "M0", "description": "Every club equal"},
     "m1": {"label": "M1", "description": "Poisson ratings"},
+    "m2": {"label": "M2", "description": "Partial pooling"},
     ODDS_MODEL: {"label": "Closing odds", "description": "The bookmakers' average"},
 }
 # The model log's backtest tables: a title, how to show a value and a note for each score.

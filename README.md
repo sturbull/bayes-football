@@ -6,7 +6,7 @@ It's a learning project and a worked example of an open analytics stack: a dbt d
 
 **Site:** [sturbull.github.io/bayes-football](https://sturbull.github.io/bayes-football/), with the dbt docs at [/dbt-docs/](https://sturbull.github.io/bayes-football/dbt-docs/index.html).
 
-**Status:** Phase 6, the first public release. Forecasts come from M0, a baseline that treats every club as equal from here on, and M1, a Bayesian Poisson model of each club's attack and defence. M2, a hierarchical version of M1, comes next.
+**Status:** Phase 6, the first public release. Forecasts come from M0, a baseline that treats every club as equal from here on; M1, a Bayesian Poisson model of each club's attack and defence; and M2, a hierarchical version of M1 that learns from the results how far apart the clubs are. M1 is the main forecast.
 
 ## Stack
 
@@ -39,7 +39,7 @@ uv run just docs-open   # generate the dbt docs site and open it
 uv run just simulate    # forecast the current season and write outputs/latest/
 uv run just backtest    # score forecasts on 2021-22 to 2025-26 and write outputs/backtest/
 uv run just fit         # fit M1 to the current season; fails if the sampler diagnostics fail
-uv run just history     # refit M0 and M1 after each matchday so far, for the history charts and live scores
+uv run just history     # refit M0, M1 and M2 after each matchday so far, for the history charts and live scores
 ```
 
 The website is built from the warehouse, `outputs/latest/` and `outputs/backtest/`, so run the pipeline, `fit` and `history` first. If `docs` has generated the dbt docs, the site serves them at `dbt-docs/` and links to them as "Data pipeline".
@@ -90,7 +90,7 @@ Data provided by football-data.org. Raw provider data isn't committed to this re
 | 2 | Season simulator, benchmark forecasts, scoring and backtests | Done |
 | 3 | M1: a Bayesian Poisson model of goals (attack, defence, home advantage) | Done |
 | 4 | Website: forecast, club pages, How it works, scenario tool, model log | Done |
-| 5 | Scheduled updates after each matchday, and hosted dbt docs | In progress |
+| 5 | Scheduled updates after each matchday, and hosted dbt docs | Done |
 | 6 | First public release, followed by the M2 hierarchical model | In progress |
 
 Later work will add:

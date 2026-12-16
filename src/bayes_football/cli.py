@@ -20,7 +20,7 @@ import polars as pl
 import typer
 
 from bayes_football import warehouse
-from bayes_football.backtest import ODDS_MODEL, choose_model, run_backtest
+from bayes_football.backtest import FAMILIES, ODDS_MODEL, choose_model, run_backtest
 from bayes_football.config import (
     BACKTEST_DIR,
     CHECKS_DIR,
@@ -47,7 +47,7 @@ from bayes_football.history import (
 )
 from bayes_football.ingest import Source
 from bayes_football.ingest import ingest as run_ingest
-from bayes_football.models import m1
+from bayes_football.models import m1, m2
 from bayes_football.posterior_predictive import (
     Replicates,
     club_rows,
@@ -188,7 +188,7 @@ def _m1_fit(state: SeasonState, seed: int) -> tuple[m1.Draws, m1.Diagnostics]:
 
 @app.command()
 def simulate(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAULT_SEED) -> None:
-    """Forecast the current season's final table with M0 and M1; write outputs/latest/."""
+    """Forecast the current season's final table with M0, M1 and M2; write outputs/latest/."""
     con = warehouse.connect()
     state = _current_state(con)
     zones = warehouse.season_zones(con)
@@ -211,7 +211,7 @@ def history(
 ) -> None:
     """Refit the models after each matchday of the current season; write their history.
 
-    Writes M1's rating and zone history, both models' match chances after each matchday, and
+    Writes M1's rating and zone history, each model's match chances after each matchday, and
     the scores of every match forecast since the first matchday, with the closing odds
     alongside. Readings already in outputs/latest/ are reused, so a normal run fits only the
     matchdays added since the last. Every fit must pass the diagnostics gate; if one fails,
@@ -231,7 +231,7 @@ def history(
     )
 
     def take(as_of: date) -> History:
-        typer.echo(f"Fitting M0 and M1 to results up to {as_of}")
+        typer.echo(f"Fitting M0, M1 and M2 to results up to {as_of}")
         return take_reading(season, as_of, played, remaining, deductions, zones, simulations, seed)
 
     wanted = wanted_readings(season, played)
@@ -281,10 +281,12 @@ def snapshot() -> None:
 
 @app.command()
 def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAULT_SEED) -> None:
-    """Backtest M0, M1 and closing odds on completed seasons and write to outputs/backtest/.
+    """Backtest M0, M1, M2 and closing odds on completed seasons; write to outputs/backtest/.
 
-    M1's prior scale is chosen by match log loss on every completed season but the last,
-    which is held out to score the chosen model on a season that played no part in choosing.
+    M1's prior scale and M2's prior on its spreads are each chosen by match log loss on every
+    completed season but the last, and the chosen M1 and M2 are compared the same way. The
+    last season is held out to score the chosen models on a season that played no part in
+    choosing.
     """
     con = warehouse.connect()
     seasons = tuple(season.label for season in HISTORY_SEASONS)
@@ -298,12 +300,14 @@ def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAUL
         simulations,
         seed,
     )
-    selection = choose_model(
-        results.match_forecasts,
-        [f"m1_{name}" for name in m1.PRIOR_OPTIONS],
-        selection_seasons,
+    selection = pl.concat(
+        choose_model(results.match_forecasts, candidates, selection_seasons).with_columns(
+            family=pl.lit(family)
+        )
+        for family, candidates in FAMILIES.items()
     )
-    chosen = selection.filter("chosen")["model"].item()
+    chosen = selection.filter("chosen")["model"].to_list()
+    headline = choose_model(results.match_forecasts, chosen, selection_seasons)
     BACKTEST_DIR.mkdir(parents=True, exist_ok=True)
     for name, frame in vars(results).items():
         frame.write_parquet(BACKTEST_DIR / f"{name}.parquet")
@@ -325,24 +329,30 @@ def backtest(simulations: Simulations = DEFAULT_SIMULATIONS, seed: Seed = DEFAUL
         typer.echo(f"All seasons, {seasons[0]} to {seasons[-1]}:")
         typer.echo(summary(results.scores))
         typer.echo(
-            f"Choosing M1's prior scale on {selection_seasons[0]} to {selection_seasons[-1]}:"
+            f"Choosing each model's priors on {selection_seasons[0]} to {selection_seasons[-1]}:"
         )
         typer.echo(selection)
+        typer.echo("The chosen M1 and M2 on the same seasons:")
+        typer.echo(headline)
         typer.echo(f"Held-out season {holdout}:")
         typer.echo(
             summary(
                 results.scores.filter(
                     pl.col("season") == holdout,
-                    pl.col("model").is_in(["m0", chosen, ODDS_MODEL]),
+                    pl.col("model").is_in(["m0", *chosen, ODDS_MODEL]),
                 )
             )
         )
-    typer.echo(f"Chosen: {chosen}. Backtest written to {BACKTEST_DIR}")
+    typer.echo(
+        f"Chosen: {', '.join(chosen)}; better of the two: "
+        f"{headline.filter('chosen')['model'].item()}. Backtest written to {BACKTEST_DIR}"
+    )
 
 
 @app.command("prior-check")
 def prior_check(seed: Seed = DEFAULT_SEED) -> None:
-    """Compare M1's candidate priors with real seasons by simulating seasons from each."""
+    """Compare M1's and M2's candidate priors with real seasons by simulating seasons from
+    each. M2's candidates also report their prior on the spread of attack ratings."""
     rng = np.random.default_rng(seed)
     empty = np.zeros(0, dtype=np.int64)
     prior_metrics = {}
@@ -351,6 +361,12 @@ def prior_check(seed: Seed = DEFAULT_SEED) -> None:
         data = m1.stan_data(N_CLUBS, empty, empty, empty, empty, priors)
         draws, _ = m1.sample(data, chains=4, warmup=1000, draws_per_chain=1000, seed=seed)
         prior_metrics[name] = season_metrics(simulate_seasons(draws, rng))
+    for name, m2_priors in m2.CHECKED_PRIORS.items():
+        data = m1.stan_data(N_CLUBS, empty, empty, empty, empty, m2_priors)
+        draws, spreads, _ = m2.sample(data, chains=4, warmup=1000, draws_per_chain=1000, seed=seed)
+        prior_metrics[f"m2_{name}"] = season_metrics(simulate_seasons(draws, rng))
+        low, mid, high = np.quantile(spreads.attack, [0.05, 0.5, 0.95])
+        typer.echo(f"m2_{name}: attack spread median {mid:.2f}, 90% [{low:.2f}, {high:.2f}]")
     played = warehouse.played_matches(warehouse.connect())
     real = season_metrics(real_seasons(played, tuple(s.label for s in HISTORY_SEASONS)))
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, fmt_str_lengths=40):

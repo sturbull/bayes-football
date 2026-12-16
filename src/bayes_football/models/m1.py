@@ -7,7 +7,8 @@ compiles the program the first time it's used, inside the project's container.
 
 import math
 from dataclasses import asdict, dataclass
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import cmdstanpy
 import numpy as np
@@ -16,6 +17,9 @@ from numpy.typing import NDArray
 
 from bayes_football.config import STAN_DIR
 from bayes_football.models.poisson import outcome_probabilities
+
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
 
 STAN_FILE = STAN_DIR / "m1_poisson.stan"
 
@@ -37,6 +41,9 @@ _DRAW_CHUNK = 500
 CHAINS = 4
 WARMUP = 1000
 DRAWS_PER_CHAIN = 2500
+# Stan's default target acceptance rate during warm-up. Higher values make the sampler take
+# smaller steps, which can remove divergences at the cost of slower sampling.
+ADAPT_DELTA = 0.8
 
 
 @dataclass(frozen=True)
@@ -124,9 +131,12 @@ def stan_data(
     away: IntArray,
     home_goals: IntArray,
     away_goals: IntArray,
-    priors: Priors,
+    priors: "DataclassInstance",
 ) -> dict[str, Any]:
-    """The Stan program's data block. Club indices are 0-based here and 1-based in Stan."""
+    """The Stan program's data block: the matches, then each field of `priors`.
+
+    Club indices are 0-based here and 1-based in Stan. M2 uses this with its own priors.
+    """
     return {
         "N_clubs": n_clubs,
         "N_matches": int(home.size),
@@ -145,15 +155,21 @@ def sample(
     warmup: int,
     draws_per_chain: int,
     seed: int,
+    stan_file: Path = STAN_FILE,
+    adapt_delta: float = ADAPT_DELTA,
 ) -> tuple[Draws, cmdstanpy.CmdStanMCMC]:
-    """Run Stan's NUTS sampler and return the draws, plus the fit for diagnostics."""
-    model = cmdstanpy.CmdStanModel(stan_file=STAN_FILE)
+    """Run Stan's NUTS sampler and return the draws, plus the fit for diagnostics.
+
+    `stan_file` can be another program with the same parameters, such as M2's.
+    """
+    model = cmdstanpy.CmdStanModel(stan_file=stan_file)
     fit = model.sample(
         data=data,
         chains=chains,
         iter_warmup=warmup,
         iter_sampling=draws_per_chain,
         seed=seed,
+        adapt_delta=adapt_delta,
         show_progress=False,
     )
     draws = Draws(

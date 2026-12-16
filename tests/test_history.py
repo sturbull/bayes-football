@@ -116,7 +116,7 @@ def test_update_history_reuses_stored_readings_and_takes_the_rest() -> None:
         played = {day[1]: 24, day[3]: 36}[as_of]
         return _reading(as_of, played, 0.9)
 
-    history = update_history(wanted, stored, take)
+    history = update_history(wanted, stored, take, models=("m1",))
 
     assert taken == [day[1], day[3]]
     assert history.ratings.select("as_of", "matches_played", "mean").rows() == [
@@ -130,10 +130,26 @@ def test_update_history_reuses_stored_readings_and_takes_the_rest() -> None:
 
 def test_update_history_takes_every_reading_without_a_stored_history() -> None:
     wanted = pl.DataFrame({"season": "2026-27", "as_of": [START], "matches_played": [12]})
-    history = update_history(wanted, None, lambda as_of: _reading(as_of, 12, 0.5))
+    history = update_history(wanted, None, lambda as_of: _reading(as_of, 12, 0.5), ("m1",))
     assert history.ratings["mean"].to_list() == [0.5]
     assert history.zones.columns == ZONE_COLUMNS
     assert history.matches.columns == MATCH_COLUMNS
+
+
+def test_update_history_retakes_readings_without_every_model() -> None:
+    # A reading stored before M2 joined holds only M1's chances, so it's taken again.
+    wanted = pl.DataFrame({"season": "2026-27", "as_of": [START], "matches_played": [12]})
+    stored = _reading(START, 12, 0.1)
+    taken = []
+
+    def take(as_of: date) -> History:
+        taken.append(as_of)
+        return _reading(as_of, 12, 0.9)
+
+    assert update_history(wanted, stored, take, ("m1",)).matches["p_home"].to_list() == [0.1]
+    assert not taken
+    update_history(wanted, stored, take, ("m1", "m2"))
+    assert taken == [START]
 
 
 def test_pair_chances_cover_every_ordered_pair_once() -> None:
