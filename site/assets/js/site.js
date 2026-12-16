@@ -50,6 +50,11 @@ const MODELS = [
     note: "M1 rates each club's attack and defence from this season's results and plays out the remaining fixtures with those ratings.",
   },
   {
+    id: "m2",
+    label: "M2 · Partial pooling",
+    note: "M2 rates clubs as M1 does, but learns from the results how far apart the clubs are, so it pulls ratings towards average as much as the season so far suggests.",
+  },
+  {
     id: "m0",
     label: "M0 · Equal strength",
     note: "M0 treats every club as equally strong, so only the points already won separate them. It is the baseline M1 has to beat.",
@@ -1420,6 +1425,7 @@ function samplerDemo(container, example) {
 const LOG_SERIES = {
   m0: ["M0", "#8a919c", false],
   m1: ["M1", ZONE_COLOUR.automatic_promotion, false],
+  m2: ["M2", ZONE_COLOUR.relegation, false],
   closing_odds: ["Closing odds", ZONE_COLOUR.play_offs, true],
 };
 

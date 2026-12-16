@@ -17,8 +17,8 @@ import polars as pl
 from numpy.typing import NDArray
 
 from bayes_football.config import Season
-from bayes_football.forecast import ModelFitter, fit_m0, forecast_state, m1_fitter
-from bayes_football.models import OUTCOMES, m1
+from bayes_football.forecast import ModelFitter, fit_m0, forecast_state, m1_fitter, m2_fitter
+from bayes_football.models import OUTCOMES, m1, m2
 from bayes_football.scoring import (
     brier_score,
     calibration_table,
@@ -43,11 +43,18 @@ SCORE_SCHEMA = {
 }
 
 
-# Every model the backtest compares: M0 and M1 with each prior option.
+# Every model the backtest compares: M0, then M1 and M2 with each of their prior options.
 MODELS: tuple[ModelFitter, ...] = (
     fit_m0,
     *(m1_fitter(f"m1_{name}", priors) for name, priors in m1.PRIOR_OPTIONS.items()),
+    *(m2_fitter(f"m2_{name}", priors) for name, priors in m2.PRIOR_OPTIONS.items()),
 )
+# Each model family's prior options, by the name the backtest gives them. The backtest
+# chooses one option per family.
+FAMILIES = {
+    "m1": tuple(f"m1_{name}" for name in m1.PRIOR_OPTIONS),
+    "m2": tuple(f"m2_{name}" for name in m2.PRIOR_OPTIONS),
+}
 
 
 @dataclass(frozen=True)

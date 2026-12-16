@@ -16,12 +16,13 @@ $$
 $\mathbf{1}[\cdot]$ counts 1 when the condition holds and 0 when it doesn't. With 10,000 seasons, a chance near 50% is accurate to within about one percentage point either way.
 :::
 
-Two models feed the site:
+Three models feed the site:
 
 - **M1** rates every club's attack and defence from this season's results. Most of this page is about how it does that.
+- **M2** rates clubs the same way, but learns from the results how far apart the clubs are. The [last section](#partial-pooling) covers it.
 - **M0** treats every club as equal, playing each match at the league's average home and away scoring rates. It's the baseline: whatever M1 gets right that M0 doesn't comes from the ratings.
 
-The switch above the heatmap moves between the two.
+The switch above the heatmap moves between them.
 
 ## Learning one number
 
@@ -353,4 +354,44 @@ $$
 over the $M$ matches, which is about 1 when goals are Poisson. For home goals pooled over the five seasons, the real value was 0.93, lower than in 97% of the replays.
 
 A posterior predictive check compares a statistic of the real data with the same statistic of replicated data $y^{\text{rep}} \sim p(y^{\text{rep}} \mid \theta^{(s)})$, one replicate per draw. It reports where the real value falls among the replicates; a value in the outer 5% at either end is flagged. With dozens of statistics, about one in ten lands there by chance even for a perfect model, so a pattern of flags matters more than any one.
+:::
+
+## Partial pooling
+
+M1's prior holds every club's ratings near average until results build up, and the spread of 0.25 sets how hard it holds. That number was chosen before the season by the backtest, and it's the same every season. But some seasons have a runaway leader and a stranded bottom club, and others are bunched together. A fixed spread holds a club back too much in the first kind of season and too little in the second.
+
+M2 learns the spread from the season itself, once for attack and once for defence. The spread becomes a parameter like the ratings, with its own prior and its own posterior. All 24 clubs' results inform it together, so even early in a season there's evidence about how far apart the clubs are. If the results show clubs far apart, the spread grows and each club's ratings follow its own results more closely. If clubs look alike, the spread shrinks and the ratings are pulled harder towards average.
+
+That middle ground has a name. Treating every club as the same, as M0 does, is *complete pooling*: one rate for everyone. Rating each club from its own results alone is *no pooling*. Learning how much the clubs differ and pulling each towards the average by that much is *partial pooling*, and a model built this way is called *hierarchical*: the club ratings sit under a spread that's estimated too.
+
+Fitted to each completed season, M2 finds spreads that vary from season to season and between attack and defence:
+
+| | Attack spread | Defence spread |
+|---|---|---|
+| <span class="nowrap">2021-22</span> | 0.19 | 0.20 |
+| <span class="nowrap">2022-23</span> | 0.17 | 0.10 |
+| <span class="nowrap">2023-24</span> | 0.21 | 0.11 |
+| <span class="nowrap">2024-25</span> | 0.13 | 0.27 |
+| <span class="nowrap">2025-26</span> | 0.21 | 0.07 |
+
+<p class="table-note">The median of M2's posterior for each spread, fitted to the whole season.</p>
+
+Most are below M1's fixed 0.25, and in 2024-25 the clubs differed more in defence than in attack. M1 can't see either.
+
+In the backtest, the two models forecast matches almost equally well. M1 was slightly better over the five seasons, M2 better in two of them, and the gap is a few hundredths of a percentage point in the chance each gave to what happened. On the final table, M2 beat M1 in four of the five seasons, including the held-out 2025-26. M1 stays the main forecast because the backtest's deciding score is match forecasts, set before M2 was built, and M2 runs alongside it on the forecast page and in the model log.
+
+::: maths
+M2 keeps M1's likelihood, intercept and home advantage, and replaces the fixed rating scale with two parameters:
+
+$$
+\begin{aligned}
+\sigma_a,\ \sigma_d &\sim \text{Half-Normal}(0,\ 0.5^2) \\
+\text{attack}_c &\sim \mathcal{N}(0,\ \sigma_a^2) \\
+\text{defence}_c &\sim \mathcal{N}(0,\ \sigma_d^2)
+\end{aligned}
+$$
+
+with the ratings again summing to zero. The half-normal is a normal distribution centred on zero with the negative half removed, since a spread can't be negative. With scale 0.5, half its weight is below 0.34. The prior predictive check ruled out a scale of 1, which expected 4.6 goals a match and champions on 119 points, and the backtest chose 0.5 over 0.25 by a narrow margin.
+
+When $\sigma_a$ is small, every attack rating is squeezed close to zero, and when it's large they can spread out. The posterior has the shape of a funnel, narrow at the bottom, which the sampler struggles to explore. M2 samples standardised ratings $z_c \sim \mathcal{N}(0, 1)$ instead and sets $\text{attack}_c = \sigma_a z_c$. The model is unchanged, but the sampler no longer has to walk into the funnel. M2's sampler also takes smaller steps than M1's (a target acceptance rate of 0.95 rather than 0.8): at the usual step size, 2 of its 90 backtest fits had a divergence.
 :::

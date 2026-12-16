@@ -451,13 +451,20 @@ def _model_log() -> dict[str, Any]:
     live = pl.DataFrame(
         _live_rows("m0", [1.2, 1.2, 1.2])
         + _live_rows("m1", [1.0, 1.2, 1.4])
+        + _live_rows("m2", [1.0, 1.1, 1.5])
         + _live_rows("closing_odds", [1.0, 1.0, 1.3])
     )
     # 24 matches by the first date and 36 by the second: matchdays 2 and 3.
     played = pl.DataFrame({"match_date": [date(2026, 8, 15)] * 24 + [date(2026, 8, 22)] * 12})
     rows = []
     for season, scale in (("2024-25", 1.0), ("2025-26", 1.1)):
-        for model, value in (("m0", 1.2), ("m1_spread_0.25", 1.1), ("m1_spread_0.5", 1.15)):
+        for model, value in (
+            ("m0", 1.2),
+            ("m1_spread_0.25", 1.1),
+            ("m1_spread_0.5", 1.15),
+            ("m2_sigma_0.25", 1.13),
+            ("m2_sigma_0.5", 1.12),
+        ):
             rows.append(_backtest_rows(model, season, "match_log_loss", value * scale, 10))
             rows.append(_backtest_rows(model, season, "match_rps", value / 5 * scale, 10))
             rows.append(_backtest_rows(model, season, "table_rps", value / 10 * scale, 24))
@@ -467,11 +474,12 @@ def _model_log() -> dict[str, Any]:
     rows.append({**_backtest_rows("m0", "2024-25", "zone_brier", 9.0, 24), "zone": "relegation"})
     selection = pl.DataFrame(
         {
-            "model": ["m1_spread_0.25", "m1_spread_0.5"],
-            "match_log_loss": [1.1, 1.15],
-            "n": [10, 10],
-            "chosen": [True, False],
-            "seasons": ["2023-24, 2024-25"] * 2,
+            "model": ["m1_spread_0.25", "m1_spread_0.5", "m2_sigma_0.5", "m2_sigma_0.25"],
+            "match_log_loss": [1.1, 1.15, 1.12, 1.13],
+            "n": [10] * 4,
+            "chosen": [True, False, True, False],
+            "family": ["m1", "m1", "m2", "m2"],
+            "seasons": ["2023-24, 2024-25"] * 4,
         }
     )
     return model_log_payload(live, played, pl.DataFrame(rows), selection, "2025-26")
@@ -484,6 +492,7 @@ def test_model_log_payload_scores_the_season_so_far() -> None:
     assert live["models"] == [
         {"id": "m0", "chance": round(math.exp(-1.2), 4), "rps": 0.12},
         {"id": "m1", "chance": round(math.exp(-1.2), 4), "rps": 0.12},
+        {"id": "m2", "chance": round(math.exp(-1.2), 4), "rps": 0.12},
         {"id": "closing_odds", "chance": round(math.exp(-1.1), 4), "rps": 0.11},
     ]
     assert live["best"] == "closing_odds"
@@ -496,18 +505,19 @@ def test_model_log_payload_scores_the_season_so_far() -> None:
     ]
 
 
-def test_model_log_payload_shows_the_chosen_m1_by_season() -> None:
+def test_model_log_payload_shows_the_chosen_m1_and_m2_by_season() -> None:
     payload = _model_log()
     chances, match_rps, table_rps = payload["backtest"]["tables"]
     assert chances["metric"] == "match_log_loss"
-    assert chances["models"] == ["m0", "m1", "closing_odds"]
-    assert table_rps["models"] == ["m0", "m1"]
+    assert chances["models"] == ["m0", "m1", "m2", "closing_odds"]
+    assert table_rps["models"] == ["m0", "m1", "m2"]
     assert [row["season"] for row in chances["rows"]] == ["2024-25", "2025-26", "All"]
     assert [row["held_out"] for row in chances["rows"]] == [False, True, False]
     first = chances["rows"][0]
     assert first["values"] == {
         "m0": round(math.exp(-1.2), 4),
         "m1": round(math.exp(-1.1), 4),
+        "m2": round(math.exp(-1.12), 4),
         "closing_odds": round(math.exp(-1.0), 4),
     }
     assert first["best"] == "closing_odds"
@@ -517,8 +527,8 @@ def test_model_log_payload_shows_the_chosen_m1_by_season() -> None:
     assert match_rps["rows"][1]["best"] == "closing_odds"
     assert payload["backtest"]["matches"] == 20
     assert payload["prior_choice"] == {
-        "0.25": round(math.exp(-1.1), 4),
-        "0.5": round(math.exp(-1.15), 4),
+        "m1": {"0.25": round(math.exp(-1.1), 4), "0.5": round(math.exp(-1.15), 4)},
+        "m2": {"0.5": round(math.exp(-1.12), 4), "0.25": round(math.exp(-1.13), 4)},
     }
     assert payload["prior_seasons"] == "2023-24 to 2024-25"
 
